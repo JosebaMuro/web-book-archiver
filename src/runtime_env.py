@@ -68,3 +68,22 @@ def configure_fonts() -> None:
         os.environ["FONTCONFIG_FILE"] = str(conf_path)
     except OSError:
         pass  # sin caché escribible: se usa la configuración del sistema
+
+
+def restore_child_library_path() -> None:
+    """Evita que los procesos hijos (Chromium, driver de Playwright) hereden las
+    librerías incluidas en el paquete.
+
+    El cargador de PyInstaller en Linux antepone su carpeta interna a
+    ``LD_LIBRARY_PATH``; Chromium cargaría entonces nuestras versiones de
+    fontconfig/harfbuzz y se cerraría al arrancar. El proceso actual no se ve
+    afectado: glibc solo lee esa variable al iniciarse.
+    """
+    if bundle_dir() is None or sys.platform.startswith("win"):
+        return
+    for var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+        orig = os.environ.get(var + "_ORIG")
+        if orig is not None:
+            os.environ[var] = orig
+        else:
+            os.environ.pop(var, None)
