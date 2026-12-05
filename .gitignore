@@ -6,3 +6,7 @@ dist/
 salida_archivo/
 *.egg-info/
 .pytest_cache/
+.gradle/
+*.keystore
+*.jks
+local.properties

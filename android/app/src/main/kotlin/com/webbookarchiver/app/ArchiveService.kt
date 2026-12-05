@@ -1,0 +1,218 @@
+package com.webbookarchiver.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import com.webbookarchiver.core.Books
+import com.webbookarchiver.core.Crawler
+import com.webbookarchiver.core.Fetcher
+import com.webbookarchiver.core.StaticFetcher
+import com.webbookarchiver.core.Urls
+import java.io.File
+
+/**
+ * Servicio en primer plano que ejecuta el archivado: así el rastreo sigue aunque
+ * se cambie de app o se apague la pantalla. Muestra el progreso en una notificación.
+ */
+class ArchiveService : Service() {
+
+    companion object {
+        const val ACTION_START = "com.webbookarchiver.app.START"
+        const val ACTION_STOP = "com.webbookarchiver.app.STOP"
+        private const val CHANNEL_PROGRESS = "progreso"
+        private const val CHANNEL_DONE = "terminado"
+        private const val NOTIF_PROGRESS = 1
+        private const val NOTIF_DONE = 2
+
+        fun start(context: Context, request: JobRequest) {
+            ArchiveJob.pending = request
+            val i = Intent(context, ArchiveService::class.java).setAction(ACTION_START)
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i)
+        }
+
+        fun stop(context: Context) {
+            context.startService(Intent(context, ArchiveService::class.java).setAction(ACTION_STOP))
+        }
+
+        /** Carpeta donde se guardan los archivos de un sitio. */
+        fun archivesRoot(context: Context): File =
+            File(context.getExternalFilesDir(null) ?: context.filesDir, "archivos").apply { mkdirs() }
+    }
+
+    @Volatile private var crawler: Crawler? = null
+    @Volatile private var worker: Thread? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var lastNotify = 0L
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                crawler?.cancel()
+                ArchiveJob.setStatus("Deteniendo… (se termina la página en curso)")
+                if (worker == null) stopSelf()
+            }
+            ACTION_START -> {
+                val request = ArchiveJob.pending
+                ArchiveJob.pending = null
+                startInForeground("Preparando…")
+                if (request == null || worker != null) {
+                    if (worker == null) stopSelf()
+                    return START_NOT_STICKY
+                }
+                worker = Thread({ runJob(request) }, "archivado").apply { start() }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun createChannels() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_PROGRESS, "Progreso del archivado", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_DONE, "Archivado terminado", NotificationManager.IMPORTANCE_DEFAULT))
+    }
+
+    private fun openAppIntent(): PendingIntent = PendingIntent.getActivity(
+        this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun progressNotification(text: String, pages: Int = 0, max: Int = 0): Notification {
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, ArchiveService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(this, CHANNEL_PROGRESS)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Archivando web")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openAppIntent())
+            .setProgress(max, pages, max == 0)
+            .addAction(Notification.Action.Builder(null, "Detener", stop).build())
+            .build()
+    }
+
+    private fun startInForeground(text: String) {
+        createChannels()
+        val n = progressNotification(text)
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIF_PROGRESS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIF_PROGRESS, n)
+        }
+    }
+
+    private fun updateProgress(text: String, pages: Int, max: Int) {
+        val now = System.currentTimeMillis()
+        if (now - lastNotify < 700) return // no saturar el gestor de notificaciones
+        lastNotify = now
+        getSystemService(NotificationManager::class.java).notify(NOTIF_PROGRESS, progressNotification(text, pages, max))
+    }
+
+    private fun runJob(req: JobRequest) {
+        val log = ArchiveJob::log
+        val outputs = mutableListOf<OutputFile>()
+        var outDir: File? = null
+        var finalStatus: String
+        wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WebBookArchiver:archivado")
+            .apply { acquire(6 * 60 * 60 * 1000L) }
+        ArchiveJob.started(req.options.maxPages)
+        try {
+            val startUrl = Urls.normalize(Urls.ensureScheme(req.options.startUrl))
+            val netloc = Urls.parse(startUrl).netloc
+            val prefix = Urls.normalizePrefix(req.options.pathPrefix)
+            val dir = File(archivesRoot(this), Urls.slugify(netloc + prefix))
+            outDir = dir
+            log("[i] Carpeta de trabajo: ${dir.absolutePath}")
+
+            val c = Crawler(req.options, dir, log = log, onProgress = { p ->
+                ArchiveJob.progress(p.pages, p.maxPages, p.queued, p.currentUrl)
+                updateProgress("${p.pages}/${p.maxPages} páginas · ${p.queued} en cola", p.pages, p.maxPages)
+            })
+            crawler = c
+            val fetcher: Fetcher = if (req.engine == "static") {
+                StaticFetcher(req.timeoutMs, req.ignoreHttpsErrors)
+            } else {
+                WebViewFetcher(this, req.timeoutMs, req.blockAds, req.ignoreHttpsErrors)
+            }
+            val pages = fetcher.use { c.crawl(it) }
+
+            if (pages.isEmpty()) {
+                finalStatus = "No se ha obtenido ninguna página con contenido."
+                log("[!] $finalStatus Revisa la URL, el prefijo o prueba con el otro motor.")
+            } else {
+                val base = Urls.slugify(netloc)
+                val title = req.title?.takeIf { it.isNotBlank() } ?: "Archivo de $netloc"
+                log("[i] Encuadernando ${pages.size} páginas…")
+                if (req.makeEpub) {
+                    ArchiveJob.setStatus("Generando EPUB…")
+                    try {
+                        val epub = Books.buildEpub(pages, title, File(dir, "$base.epub"), mediaDir = c.mediaDir)
+                        log("[OK] EPUB generado: ${epub.name}")
+                        outputs += OutputFile(epub, "application/epub+zip", req.copyToDownloads && Downloads.copy(this, epub, "application/epub+zip"))
+                    } catch (e: Exception) {
+                        log("[!] Error generando el EPUB: ${e.message}")
+                    }
+                }
+                if (req.makePdf) {
+                    ArchiveJob.setStatus("Generando PDF…")
+                    try {
+                        val pdf = File(dir, "$base.pdf")
+                        PdfExporter.export(this, pages, title, dir, pdf)
+                        log("[OK] PDF generado: ${pdf.name}")
+                        outputs += OutputFile(pdf, "application/pdf", req.copyToDownloads && Downloads.copy(this, pdf, "application/pdf"))
+                    } catch (e: Exception) {
+                        log("[!] Error generando el PDF: ${e.message}")
+                    }
+                }
+                if (outputs.any { it.downloadsCopy }) log("[i] Copia guardada en Descargas/${Downloads.FOLDER}")
+                val stopped = if (c.interrupted) " (detenido; puedes reanudarlo)" else ""
+                finalStatus = "Listo: ${pages.size} páginas$stopped."
+            }
+        } catch (e: Throwable) {
+            finalStatus = "Error: ${e.message ?: e.javaClass.simpleName}"
+            log("[!] $finalStatus")
+        } finally {
+            crawler = null
+            try { wakeLock?.release() } catch (_: Exception) {}
+        }
+        ArchiveJob.finished(outputs, outDir, finalStatus)
+        notifyDone(finalStatus, outputs.isNotEmpty())
+        worker = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun notifyDone(text: String, ok: Boolean) {
+        val n = Notification.Builder(this, CHANNEL_DONE)
+            .setSmallIcon(if (ok) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
+            .setContentTitle(if (ok) "Libro listo" else "Archivado terminado")
+            .setContentText(text)
+            .setContentIntent(openAppIntent())
+            .setAutoCancel(true)
+            .build()
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIF_DONE, n)
+        } catch (_: SecurityException) {
+            // Sin permiso de notificaciones: el resultado se ve igualmente en la app.
+        }
+    }
+
+    override fun onDestroy() {
+        crawler?.cancel()
+        super.onDestroy()
+    }
+}

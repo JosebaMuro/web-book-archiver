@@ -1,6 +1,6 @@
 # Web Book Archiver
 
-Herramienta en Python para rastrear sitios web modernos o clásicos (SSR, SPA,
+Herramienta (Python para escritorio, Kotlin para Android) para rastrear sitios web modernos o clásicos (SSR, SPA,
 JavaScript dinámico), eliminar publicidad y ruido visual, descargar
 imágenes/audio/vídeo y compilar el resultado en **EPUB** y **PDF** para lectura
 offline.
@@ -23,6 +23,9 @@ python main.py https://ejemplo.com -n 20
 ```
 
 Pruebas: `pip install -r requirements-dev.txt && python -m pytest -q`
+
+**Android:** instala `web-book-archiver-1.1.0-android.apk` (Android 8.0+). Código en
+[`android/`](android/), compilación con `android/tools/build_apk.sh`.
 
 ## Documentación
 

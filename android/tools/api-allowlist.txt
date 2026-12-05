@@ -1,0 +1,4 @@
+# Usos de API por encima de minSdk (26) ya revisados: todos van detrás de
+# "if (Build.VERSION.SDK_INT >= 29)".
+android/provider/MediaStore$Downloads.EXTERNAL_CONTENT_URI
+android/app/Service.startForeground(ILandroid/app/Notification;I)V

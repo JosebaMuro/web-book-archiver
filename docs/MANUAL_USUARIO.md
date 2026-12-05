@@ -242,11 +242,87 @@ web-book-archiver https://ejemplo.com --browser-path "C:\Program Files\Google\Ch
 
 ---
 
-## 7. Android
+## 7. Android (app nativa)
 
-No existe una versión APK: el programa depende de un navegador Chromium controlado por
-Playwright y de la librería gráfica Pango, que no funcionan dentro de una app Android.
-Los detalles y las alternativas están en la documentación técnica (apartado
-«Distribución → Android»). Lo práctico es generar el EPUB en el ordenador y copiarlo al
-móvil: cualquier lector de EPUB para Android (Google Play Libros, Moon+ Reader,
-ReadEra…) lo abre sin conexión.
+Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.1.0-android.apk`
+(carpeta `paquetes/`). Hace lo mismo que la versión de escritorio, con una pantalla
+táctil en lugar de la línea de comandos.
+
+**Requisitos:** Android 8.0 o superior y el «WebView del sistema Android» actualizado
+(viene de serie y se actualiza desde Google Play). Pesa unos 210 KB.
+
+### 7.1 Instalar
+
+1. Copia el `.apk` al móvil (cable, correo, Drive…) o descárgalo directamente en él.
+2. Ábrelo desde el gestor de archivos. Android pedirá permiso para «instalar apps de
+   origen desconocido» para esa app (gestor de archivos o navegador): concédelo.
+3. Si aparece Google Play Protect diciendo que no reconoce la app, pulsa
+   «Más detalles › Instalar de todas formas». Es normal en apps que no vienen de la tienda.
+4. Al abrirla por primera vez pide permiso para mostrar notificaciones (Android 13+):
+   sirve para ver el progreso con la pantalla apagada. Se puede usar sin él.
+
+Para actualizar a una versión futura basta con instalar el nuevo APK encima: se
+conservan los libros y el progreso (siempre que esté firmado con la misma clave).
+
+### 7.2 Uso
+
+1. Escribe la dirección de la web (o, en el navegador del móvil, pulsa **Compartir ›
+   Web Book Archiver** en la página que quieras: la dirección se rellena sola).
+2. Ajusta, si quieres, el título, el número máximo de páginas, la profundidad, el
+   prefijo de ruta y la pausa entre páginas (mismo significado que `-n`, `-d`,
+   `--prefix` y `--delay` en la versión de escritorio).
+3. Elige el **motor**:
+   - **Navegador** (recomendado): carga cada página en un navegador invisible, así que
+     funciona con webs hechas con JavaScript (React, Vue…). Bloquea la publicidad.
+   - **Estático**: más rápido y gasta menos batería, pero no ejecuta JavaScript.
+4. Marca **EPUB**, **PDF** o los dos, y pulsa **Archivar**.
+
+El archivado sigue en segundo plano aunque cambies de app o apagues la pantalla; la
+notificación muestra el progreso y tiene un botón **Detener**. Si lo detienes (o se
+corta), vuelve a pulsar **Archivar** con la misma dirección y la opción «Reanudar»
+marcada: continúa donde se quedó.
+
+Opciones de la lista:
+
+| Opción | Equivale a |
+|---|---|
+| Incluir subdominios | `--subdomains` |
+| Descargar audio y vídeo | lo contrario de `--no-av` |
+| Respetar robots.txt | lo contrario de `--ignore-robots` |
+| Bloquear peticiones de publicidad | bloqueo de anuncios del motor navegador |
+| Reanudar el rastreo anterior de esta web | lo contrario de `--no-resume` |
+| Ignorar errores de certificado HTTPS | `--ignore-https-errors` |
+| Guardar una copia en Descargas | (solo Android 10+) copia los libros a `Descargas/WebBookArchiver` |
+
+### 7.3 Dónde quedan los libros
+
+- En **Descargas/WebBookArchiver** (Android 10 o superior, si la opción está marcada).
+- Siempre, dentro de la app. En «Libros generados» cada fichero tiene los botones
+  **Abrir**, **Compartir** y **Guardar como…** (elige carpeta, tarjeta SD, Drive…).
+- Menú **⋮ › Mis libros** lista todos los libros generados; desde ahí también se puede
+  **borrar** una web (libros, imágenes y progreso guardado).
+
+Para abrir el EPUB hace falta un lector (Google Play Libros, ReadEra, Moon+ Reader,
+Lithium…). El PDF lo abre cualquier visor de PDF.
+
+### 7.4 Diferencias con la versión de escritorio
+
+- El PDF lo genera el motor de impresión de Android: tamaño A4, texto seleccionable e
+  índice con enlaces, pero sin el «Página X de Y» al pie que pone WeasyPrint.
+- No existe la opción `--rebuild` (regenerar sin descargar): basta con volver a pulsar
+  **Archivar** con «Reanudar» marcado cuando el rastreo ya terminó; no se descarga de
+  nuevo nada y se vuelven a generar los libros.
+- Las carpetas de trabajo de una versión y otra no son intercambiables.
+
+### 7.5 Problemas frecuentes en Android
+
+| Síntoma | Solución |
+|---|---|
+| «No hay ninguna app instalada para abrir EPUB» | Instala un lector de EPUB (ver 7.3). |
+| Se para al bloquear el móvil | Ajustes › Aplicaciones › Web Book Archiver › Batería › «Sin restricciones». Algunas marcas (Xiaomi, Huawei, Samsung) cierran apps en segundo plano de forma agresiva. |
+| Webs con JavaScript salen vacías | Usa el motor **Navegador** y actualiza «Android System WebView» en Google Play. |
+| «certificado HTTPS no válido» | Marca «Ignorar errores de certificado HTTPS» solo si confías en la web. |
+| No veo la carpeta Descargas/WebBookArchiver | En Android 8 y 9 no se copia: usa **Guardar como…** |
+
+También sigue siendo posible generar el libro en el ordenador y copiar el EPUB al
+móvil.

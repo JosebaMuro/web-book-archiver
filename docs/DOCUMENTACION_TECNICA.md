@@ -24,6 +24,7 @@ web-book-archiver/
 ├── tests/                     # 60 pruebas pytest + sitio web de prueba (fixtures/site)
 ├── scripts/                   # install.sh, install.bat, install_termux.sh
 ├── packaging/                 # PyInstaller, .deb, .run, AppImage, MSI, fuentes DejaVu, icono
+├── android/                   # App Android nativa en Kotlin (ver apartado 7)
 ├── .github/workflows/build.yml# CI: tests + paquetes Linux y Windows + Release
 └── docs/
 ```
@@ -239,21 +240,9 @@ binarios, genera el MSI y, al crear una etiqueta `v1.1.0`, publica todo en una R
 
 ### 4.3 Android (APK)
 
-No se distribuye un APK, por razones técnicas:
-
-1. **Playwright no tiene Chromium para Android**: sus navegadores solo existen para
-   Windows, macOS y Linux x86_64/arm64 de escritorio. En Android solo podría usarse un
-   WebView, que exigiría reescribir el motor de renderizado.
-2. **WeasyPrint** depende de Pango/HarfBuzz/fontconfig nativos, que no forman parte de las
-   recetas estándar de python-for-android/Chaquopy.
-3. Es una herramienta de línea de comandos; un APK requiere además una interfaz táctil.
-
-Un APK «de verdad» sería un proyecto nuevo (interfaz Kivy/BeeWare + motor estático +
-solo EPUB). Alternativas viables hoy:
-
-- Generar el EPUB en el ordenador y leerlo en el móvil (opción recomendada).
-- **Termux** (no probado en dispositivo): `scripts/install_termux.sh` instala las
-  dependencias sin Playwright y se usa `--engine static`.
+Hay una app nativa en Kotlin, `web-book-archiver-1.1.0-android.apk`. No reutiliza el
+código Python: es una traducción a Kotlin del mismo diseño. Arquitectura, compilación y
+pruebas en el apartado 7.
 
 ## 5. Puntos de extensión
 
@@ -289,3 +278,125 @@ solo EPUB). Alternativas viables hoy:
 | No respetaba `robots.txt` | Respetado por defecto |
 | `document.body` nulo o respuestas no HTML abortaban la página | Scroll protegido; control de estado HTTP y tipo de contenido |
 | Parámetros sin validar | Validación de números y URL (se añade `https://` si falta) |
+
+## 7. App Android (`android/`)
+
+### 7.1 Por qué una traducción y no Python empaquetado
+
+Playwright no tiene Chromium para Android y WeasyPrint depende de Pango/HarfBuzz
+nativos. La app sustituye cada pieza por su equivalente de la plataforma:
+
+| Escritorio (Python) | Android (Kotlin) |
+|---|---|
+| `BrowserFetcher` (Playwright/Chromium) | `WebViewFetcher`: WebView invisible del sistema (Chromium) |
+| `StaticFetcher` (urllib) | `StaticFetcher` (HttpURLConnection) |
+| `AdCleaner` (BeautifulSoup) | `AdCleaner` (Jsoup), mismas reglas |
+| `extractor.py` | `Extractor.kt`, mismos bloques |
+| `urls.py`, `crawler.py` | `Urls.kt`, `Crawler.kt`, `RobotsTxt`, `Media.kt` |
+| ebooklib | `Books.buildEpub`: EPUB 3 + NCX escrito a mano con `java.util.zip` |
+| WeasyPrint | `PdfExporter`: `WebView.createPrintDocumentAdapter` → PDF |
+| CLI | `MainActivity` (formulario) + `ArchiveService` (servicio en primer plano) |
+
+### 7.2 Estructura
+
+```text
+android/
+├── settings.gradle.kts, build.gradle.kts, gradle.properties (versión)
+├── core/                       # Kotlin/JVM puro, sin Android: se prueba en el ordenador
+│   ├── src/main/kotlin/com/webbookarchiver/core/
+│   │   ├── Urls.kt             # normalización, urljoin (RFC 3986), alcance, nombres
+│   │   ├── AdCleaner.kt        # filtro de publicidad/ruido
+│   │   ├── Extractor.kt        # HTML -> bloques
+│   │   ├── Fetchers.kt         # interfaz Fetcher + StaticFetcher
+│   │   ├── Robots.kt           # robots.txt (RFC 9309: comodines, regla más larga)
+│   │   ├── Media.kt            # firmas de imagen, extensiones, data: URI
+│   │   ├── Crawler.kt          # BFS, deduplicación, estado JSON v2 y reanudación, cancelación
+│   │   ├── Model.kt            # Block, Page
+│   │   └── Books.kt            # HTML de capítulo, EPUB, HTML del PDF
+│   └── src/test/…              # 38 pruebas JUnit 5 (traducción de las de pytest + EPUBCheck)
+├── app/
+│   ├── src/main/AndroidManifest.xml, res/ (icono, tema claro/oscuro, red)
+│   ├── src/main/kotlin/com/webbookarchiver/app/
+│   │   ├── MainActivity.kt     # interfaz (vistas creadas en código, sin AndroidX)
+│   │   ├── ArchiveService.kt   # servicio en primer plano (dataSync), notificación, wake lock
+│   │   ├── ArchiveJob.kt       # estado compartido servicio <-> pantalla
+│   │   ├── WebViewFetcher.kt   # motor navegador
+│   │   ├── PdfExporter.kt      # HTML -> PDF con el motor de impresión
+│   │   ├── Downloads.kt        # copia a Descargas/WebBookArchiver (MediaStore, Android 10+)
+│   │   └── ArchiveFileProvider.kt # proveedor de solo lectura para Abrir/Compartir
+│   ├── src/main/kotlin/android/print/PdfPrinter.kt
+│   ├── src/test/…              # pruebas de humo con Robolectric (ver 7.5)
+│   └── proguard-rules.pro      # reglas de R8
+└── tools/
+    ├── build_apk.sh            # compilación completa del APK
+    ├── check_api_level.py      # sustituto de la regla NewApi de Lint
+    └── api-allowlist.txt       # usos de API > minSdk revisados
+```
+
+Sin dependencias de AndroidX: solo el framework, `kotlin-stdlib` y `jsoup`. `org.json`
+lo aporta Android (en el ordenador solo se usa para compilar y probar).
+
+### 7.3 Detalles del motor navegador
+
+- Un único WebView creado en el hilo principal, sin mostrar, maquetado a 1280×2000 px.
+  El hilo del rastreo espera con latches mientras el WebView trabaja.
+- Espera: evento `onPageFinished` (límite = timeout), luego «red en calma» (1 s sin
+  peticiones, máximo 7 s), luego scroll progresivo por JavaScript para el lazy-loading,
+  y por último lee `document.documentElement.outerHTML` con `evaluateJavascript`
+  (no se usa `addJavascriptInterface`, para no exponer nada a las webs).
+- `shouldInterceptRequest` bloquea las peticiones a `AdCleaner.AD_DOMAINS` y apunta las
+  URL de audio/vídeo (sustituye a la escucha de respuestas de Playwright, por extensión).
+- Errores HTTP del documento principal (`onReceivedHttpError`), descargas no HTML
+  (`DownloadListener`) y errores de red/TLS se devuelven como en Playwright.
+- Medios y robots.txt se descargan por HTTP directo con las cookies y el agente de
+  usuario del WebView.
+
+### 7.4 PDF
+
+`PdfPrinter` (en el paquete `android.print`, porque los constructores de
+`LayoutResultCallback`/`WriteResultCallback` solo son visibles en ese paquete; es la
+técnica habitual de las bibliotecas HTML→PDF) llama a `onLayout`/`onWrite` del
+adaptador de impresión del WebView con A4 a 600 ppp. El HTML se escribe junto a `media/`
+y se carga como `file://` con la red bloqueada. Chromium respeta los `break-*` del CSS;
+no admite los contadores de página de WeasyPrint, por eso no hay «Página X de Y».
+
+### 7.5 Compilar
+
+El entorno donde se creó no tiene acceso al Maven de Google, así que el APK **no usa el
+Android Gradle Plugin**: Gradle compila el Kotlin contra `android.jar` y las
+herramientas del SDK hacen el resto.
+
+```bash
+# Requisitos: JDK 17+, Gradle 8.x, SDK con platforms;android-35 y build-tools;35.0.1
+export ANDROID_HOME=/ruta/al/sdk
+# Firma de publicación (si no se define, se crea una clave de pruebas)
+export WBA_KEYSTORE=/ruta/wba-release.keystore WBA_KEYSTORE_PASS=… WBA_KEY_ALIAS=wba
+android/tools/build_apk.sh      # -> android/build/apk/web-book-archiver-1.1.0-android.apk
+```
+
+Pasos: pruebas de `:core` → `:app:jar` → `aapt2 compile/link` (minSdk 26, targetSdk 35)
+→ R8 (`--release`, reglas en `proguard-rules.pro`) → comprobación de niveles de API
+(`check_api_level.py` contra `api-versions.xml`; falla si aparece un uso nuevo que no
+esté en `api-allowlist.txt`) → `zipalign` → `apksigner` (v2+v3) → `apksigner verify`.
+
+La clave de firma del APK publicado **no está en el repositorio**. Hay que guardarla:
+sin ella no se pueden publicar actualizaciones que se instalen encima.
+
+Abrirlo en Android Studio: el proyecto Gradle se importa, pero para ejecutar desde el IDE
+habría que añadir el plugin `com.android.application` al módulo `app` (no se pudo
+verificar aquí por falta de acceso al Maven de Google).
+
+### 7.6 Pruebas
+
+| Qué | Cómo | Resultado |
+|---|---|---|
+| Lógica (`:core`) | `gradle :core:test` (JUnit 5) contra el mismo sitio de prueba que pytest (`tests/fixtures/site`) servido en local | 38/38 |
+| EPUB | EPUBCheck 5.2.1 dentro de las pruebas | sin errores ni avisos |
+| APIs por encima de minSdk | `check_api_level.py` sobre el dex final | 2 usos, ambos protegidos con `SDK_INT >= 29` |
+| Firma y manifiesto | `apksigner verify`, `aapt2 dump badging/permissions` | correcto |
+| Interfaz y servicio | `gradle :app:test` (Robolectric 4.14, Android 14 simulado) | escritas; **no ejecutadas** aquí: Maven Central rechazó (HTTP 429) la descarga del Android simulado |
+| Motor WebView y PDF | solo en dispositivo o emulador | **pendiente**: el entorno no tiene KVM para un emulador |
+
+Prueba manual recomendada en un móvil: archivar `https://example.com` con cada motor,
+una web con JavaScript (motor navegador), detener y reanudar, y abrir EPUB y PDF.
+
