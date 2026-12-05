@@ -1,0 +1,201 @@
+"""Interfaz de línea de comandos."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+
+from . import __app_name__, __version__
+from .builders import build_epub, build_pdf
+from .crawler import UniversalDomainCrawler
+from .urls import ensure_scheme, slugify
+
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_NO_CONTENT = 2
+EXIT_USAGE = 64
+
+
+def _positive_int(value: str) -> int:
+    try:
+        iv = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"'{value}' no es un número entero") from exc
+    if iv < 1:
+        raise argparse.ArgumentTypeError("debe ser 1 o mayor")
+    return iv
+
+
+def _non_negative_int(value: str) -> int:
+    try:
+        iv = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"'{value}' no es un número entero") from exc
+    if iv < 0:
+        raise argparse.ArgumentTypeError("no puede ser negativo")
+    return iv
+
+
+def _non_negative_float(value: str) -> float:
+    try:
+        fv = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"'{value}' no es un número") from exc
+    if fv < 0:
+        raise argparse.ArgumentTypeError("no puede ser negativo")
+    return fv
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="web-book-archiver",
+        description="Web Book Archiver: rastrea cualquier web (SSR/SPA), filtra publicidad y genera EPUB y PDF.",
+        epilog="Ejemplo: web-book-archiver https://ejemplo.com/docs --prefix /docs -n 50 --title \"Guía\"",
+    )
+    parser.add_argument("url", nargs="?", help="URL inicial del dominio o sección (ej. https://ejemplo.com/docs)")
+    parser.add_argument("-o", "--output", default="salida_archivo", help="Directorio de salida (por defecto: salida_archivo)")
+    parser.add_argument("-n", "--max-pages", type=_positive_int, default=25, help="Número máximo de páginas (25)")
+    parser.add_argument("--max-depth", type=_non_negative_int, default=4, help="Profundidad máxima de enlaces (4)")
+    parser.add_argument("-d", "--delay", type=_non_negative_float, default=0.8, help="Pausa entre páginas en segundos (0.8)")
+    parser.add_argument("--timeout", type=_positive_int, default=25000, help="Timeout por página en ms (25000)")
+    parser.add_argument("--prefix", default=None, help="Limitar rastreo a una ruta (ej. /docs/)")
+    parser.add_argument("--subdomains", action="store_true", help="Incluir subdominios del dominio raíz")
+    parser.add_argument("--no-av", action="store_true", help="No descargar audio/vídeo (solo registrar enlaces)")
+    parser.add_argument("--max-media-mb", type=_non_negative_float, default=200,
+                        help="Tamaño máximo por fichero multimedia en MB; 0 = sin límite (200)")
+    parser.add_argument("--no-resume", action="store_true", help="Ignorar estado previo y empezar desde cero")
+    parser.add_argument("--format", choices=["both", "epub", "pdf"], default="both", help="Formato(s) de salida")
+    parser.add_argument("--title", default=None, help="Título personalizado para el libro")
+    parser.add_argument("--author", default="Web Book Archiver", help="Autor que figurará en los metadatos del EPUB")
+    parser.add_argument("--engine", choices=["auto", "browser", "static"], default="auto",
+                        help="Motor de descarga: browser (Chromium, ejecuta JS), static (sin JS) "
+                             "o auto (Chromium si está disponible) (auto)")
+    parser.add_argument("--browser-path", default=os.environ.get("WBA_BROWSER_PATH"),
+                        help="Ruta a un ejecutable de Chromium/Chrome ya instalado (o variable WBA_BROWSER_PATH)")
+    parser.add_argument("--ignore-robots", action="store_true", help="No respetar robots.txt (úsalo solo con permiso)")
+    parser.add_argument("--insecure", action="store_true", help="Aceptar certificados HTTPS no válidos")
+    parser.add_argument("--rebuild", action="store_true",
+                        help="No rastrear: regenerar EPUB/PDF a partir del crawl_state.json del directorio de salida")
+    parser.add_argument("--install-browser", action="store_true",
+                        help="Descargar Chromium para Playwright y salir")
+    parser.add_argument("-q", "--quiet", action="store_true", help="Mostrar solo errores y resultados")
+    parser.add_argument("-V", "--version", action="version", version=f"{__app_name__} {__version__}")
+    return parser
+
+
+def _load_pages_from_state(out_dir: Path) -> tuple[list[dict], str | None]:
+    state_file = out_dir / "crawl_state.json"
+    if not state_file.exists():
+        return [], None
+    data = json.loads(state_file.read_text(encoding="utf-8"))
+    pages = data.get("pages", [])
+    start = data.get("start_url") or (pages[0]["url"] if pages else None)
+    return pages, start
+
+
+def _configure_stdout() -> None:
+    # En consolas Windows antiguas (cp1252/cp850) los acentos podrían fallar.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")  # type: ignore[attr-defined]
+        except Exception:
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    _configure_stdout()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    def log(msg: str) -> None:
+        if not args.quiet:
+            print(msg, flush=True)
+
+    def out(msg: str) -> None:
+        print(msg, flush=True)
+
+    if args.install_browser:
+        from .fetchers import install_browser
+        return EXIT_OK if install_browser(out) else EXIT_ERROR
+
+    out_dir = Path(args.output).expanduser().resolve()
+
+    if args.rebuild:
+        pages, start = _load_pages_from_state(out_dir)
+        if not pages:
+            out(f"[!] No hay páginas guardadas en {out_dir / 'crawl_state.json'}.")
+            return EXIT_NO_CONTENT
+        start_url = ensure_scheme(args.url) if args.url else (start or "https://dominio")
+    else:
+        if not args.url:
+            parser.print_usage(sys.stderr)
+            print("error: falta la URL inicial (o usa --rebuild / --install-browser)", file=sys.stderr)
+            return EXIT_USAGE
+        start_url = ensure_scheme(args.url)
+        parsed = urlparse(start_url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            print(f"error: URL no válida: {args.url}", file=sys.stderr)
+            return EXIT_USAGE
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            crawler = UniversalDomainCrawler(
+                start_url=start_url,
+                output_dir=out_dir,
+                max_pages=args.max_pages,
+                max_depth=args.max_depth,
+                delay=args.delay,
+                timeout_ms=args.timeout,
+                path_prefix=args.prefix,
+                allow_subdomains=args.subdomains,
+                download_av=not args.no_av,
+                resume=not args.no_resume,
+                logger=log,
+                engine=args.engine,
+                browser_path=args.browser_path,
+                respect_robots=not args.ignore_robots,
+                max_media_mb=args.max_media_mb or None,
+                ignore_https_errors=args.insecure,
+            )
+            pages = crawler.crawl()
+        except (RuntimeError, ValueError) as exc:
+            out(f"[!] {exc}")
+            return EXIT_ERROR
+
+        if not pages:
+            out("[!] No se obtuvo contenido editorial válido.")
+            return EXIT_NO_CONTENT
+        if crawler.interrupted:
+            out(f"[i] Se generan los libros con las {len(pages)} páginas obtenidas hasta ahora.")
+
+    domain_name = urlparse(start_url).netloc or "dominio"
+    safe_base = slugify(domain_name)
+    book_title = args.title or f"Archivo de {domain_name}"
+    status = EXIT_OK
+
+    if args.format in ("both", "epub"):
+        try:
+            epub_file = build_epub(pages, book_title, out_dir / f"{safe_base}.epub",
+                                   author=args.author, media_dir=out_dir / "media")
+            out(f"[OK] EPUB generado: {epub_file}")
+        except Exception as exc:
+            out(f"[!] Error generando EPUB: {exc}")
+            status = EXIT_ERROR
+
+    if args.format in ("both", "pdf"):
+        try:
+            pdf_file = build_pdf(pages, book_title, out_dir, out_dir / f"{safe_base}.pdf")
+            out(f"[OK] PDF generado: {pdf_file}")
+        except Exception as exc:
+            out(f"[!] Error generando PDF con WeasyPrint: {exc}")
+            status = EXIT_ERROR
+
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

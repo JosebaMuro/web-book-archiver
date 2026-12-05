@@ -1,4 +1,10 @@
+"""Filtro heurístico de publicidad, rastreadores y ruido estructural del DOM."""
+
+from __future__ import annotations
+
 import re
+from urllib.parse import urlparse
+
 from bs4 import BeautifulSoup, Tag
 
 AD_KEYWORDS_RE = re.compile(
@@ -12,12 +18,13 @@ AD_KEYWORDS_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Dominios (y sus subdominios) de redes publicitarias y analítica.
 AD_DOMAINS = (
     "doubleclick.net",
     "googlesyndication.com",
     "googletagmanager.com",
     "google-analytics.com",
-    "adservice.google.",
+    "googleadservices.com",
     "taboola.com",
     "outbrain.com",
     "criteo.com",
@@ -25,13 +32,23 @@ AD_DOMAINS = (
     "rubiconproject.com",
     "openx.net",
     "amazon-adsystem.com",
-    "facebook.com/tr",
     "scorecardresearch.com",
     "zedo.com",
     "adnxs.com",
     "smartadserver.com",
     "teads.tv",
     "seedtag.com",
+    "adform.net",
+    "yieldmo.com",
+    "media.net",
+    "quantserve.com",
+    "hotjar.com",
+)
+
+# Reglas que dependen de la ruta además del host.
+AD_HOST_PREFIXES = ("adservice.google.",)
+AD_URL_PATTERNS = (
+    re.compile(r"^https?://(?:www\.)?facebook\.com/tr(?:[/?]|$)", re.IGNORECASE),
 )
 
 AD_TEXT_LABELS_RE = re.compile(
@@ -49,10 +66,23 @@ class AdCleaner:
 
     @staticmethod
     def is_ad_url(url: str) -> bool:
+        """True si la URL apunta a un dominio publicitario o de seguimiento.
+
+        Compara por host (dominio exacto o subdominio) para no marcar URLs
+        legítimas que solo contienen el nombre del dominio en la ruta o la query.
+        """
         if not url:
             return False
-        low = url.lower()
-        return any(dom in low for dom in AD_DOMAINS)
+        try:
+            host = (urlparse(url.strip()).hostname or "").lower()
+        except ValueError:
+            return False
+        if host:
+            if any(host == dom or host.endswith("." + dom) for dom in AD_DOMAINS):
+                return True
+            if any(host.startswith(prefix) for prefix in AD_HOST_PREFIXES):
+                return True
+        return any(rx.match(url.strip()) for rx in AD_URL_PATTERNS)
 
     @staticmethod
     def _collect_attributes(el: Tag) -> str:
@@ -86,7 +116,7 @@ class AdCleaner:
 
         if el.has_attr("hidden") or el.get("aria-hidden") == "true":
             return True
-        style = (el.get("style") or "").replace(" ", "").lower()
+        style = str(el.get("style") or "").replace(" ", "").lower()
         if "display:none" in style or "visibility:hidden" in style:
             return True
 
@@ -112,6 +142,8 @@ class AdCleaner:
             tags_to_strip.discard("header")
 
         for noisy in soup.find_all(list(tags_to_strip)):
+            if noisy.parent is None:  # ya eliminado junto con un ancestro
+                continue
             if noisy.name == "header" and noisy.find_parent("article"):
                 continue
             noisy.decompose()

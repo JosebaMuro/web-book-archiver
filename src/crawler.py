@@ -1,36 +1,116 @@
+"""Orquestación del rastreo: cola BFS, alcance, robots.txt, medios y reanudación."""
+
+from __future__ import annotations
+
+import base64
+import binascii
 import hashlib
 import json
 import os
-import re
+import tempfile
 import time
+import urllib.robotparser
 from collections import deque
 from pathlib import Path
 from typing import Callable
-from urllib.parse import urljoin, urlparse, urldefrag, parse_qsl, urlencode, urlunparse
-
-from bs4 import BeautifulSoup, Tag
-from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
+from urllib.parse import unquote_to_bytes, urlparse, urlunparse
 
 from .ad_filter import AdCleaner
+from .extractor import extract_content
+from .fetchers import (
+    USER_AGENT,
+    BrowserFetcher,
+    FetchError,
+    MediaTooLarge,
+    StaticFetcher,
+    playwright_available,
+)
+from .urls import (
+    has_skipped_extension,
+    normalize_prefix,
+    normalize_url,
+    path_in_prefix,
+    root_domain,
+    safe_filename,
+)
 
-SKIP_EXTENSIONS = {
-    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg", ".ico", ".bmp", ".tiff",
-    ".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".opus",
-    ".mp4", ".webm", ".ogv", ".mov", ".avi", ".mkv", ".m3u8",
-    ".pdf", ".zip", ".rar", ".7z", ".tar", ".gz", ".exe", ".dmg", ".apk",
-    ".css", ".js", ".json", ".xml", ".woff", ".woff2", ".ttf", ".eot",
+# Re-exportados por compatibilidad con la versión original del módulo.
+from .urls import SKIP_EXTENSIONS, TRACKING_QUERY_PARAMS  # noqa: F401
+from .extractor import CONTENT_TAGS  # noqa: F401
+
+STATE_VERSION = 2
+
+IMAGE_SIGNATURES = (
+    (b"\x89PNG\r\n\x1a\n", ".png"),
+    (b"\xff\xd8\xff", ".jpg"),
+    (b"GIF87a", ".gif"),
+    (b"GIF89a", ".gif"),
+)
+
+CONTENT_TYPE_EXT = {
+    "image/png": ".png", "image/jpeg": ".jpg", "image/jpg": ".jpg", "image/gif": ".gif",
+    "image/webp": ".webp", "image/avif": ".avif",
+    "audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/ogg": ".ogg", "audio/wav": ".wav",
+    "audio/x-wav": ".wav", "audio/aac": ".aac", "audio/mp4": ".m4a", "audio/flac": ".flac",
+    "audio/webm": ".weba", "audio/opus": ".opus",
+    "video/mp4": ".mp4", "video/webm": ".webm", "video/ogg": ".ogv", "video/quicktime": ".mov",
 }
 
-TRACKING_QUERY_PARAMS = {
-    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
-    "fbclid", "gclid", "mc_cid", "mc_eid", "ref", "source"
+MEDIA_EXTS = {
+    "image": {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"},
+    "audio": {".mp3", ".ogg", ".oga", ".wav", ".aac", ".m4a", ".flac", ".opus", ".weba"},
+    "video": {".mp4", ".webm", ".ogv", ".mov", ".m4v", ".mkv"},
 }
+FALLBACK_EXT = {"image": ".jpg", "audio": ".mp3", "video": ".mp4"}
 
-CONTENT_TAGS = [
-    "h1", "h2", "h3", "h4",
-    "p", "li", "blockquote", "pre",
-    "table", "img", "audio", "video"
-]
+
+def sniff_image_ext(data: bytes) -> str | None:
+    for sig, ext in IMAGE_SIGNATURES:
+        if data.startswith(sig):
+            return ext
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    if data[4:12] in (b"ftypavif", b"ftypavis"):
+        return ".avif"
+    return None
+
+
+def guess_media_ext(url: str, content_type: str, media_type: str, data: bytes) -> str | None:
+    """Extensión final del fichero, o ``None`` si el recurso no es válido.
+
+    Para imágenes manda la firma binaria: así se descartan páginas de error HTML
+    servidas con código 200 y se corrigen extensiones engañosas (``.php``...).
+    """
+    ct = (content_type or "").split(";")[0].strip().lower()
+    if media_type == "image":
+        if "svg" in ct or url.lower().split("?")[0].endswith(".svg"):
+            return None  # SVG puede contener scripts; no se incrusta
+        return sniff_image_ext(data)
+
+    if "html" in ct:
+        return None
+    if ct in CONTENT_TYPE_EXT and CONTENT_TYPE_EXT[ct] in MEDIA_EXTS[media_type]:
+        return CONTENT_TYPE_EXT[ct]
+    ext = os.path.splitext(urlparse(url).path.lower())[1]
+    if ext in MEDIA_EXTS[media_type]:
+        return ext
+    return FALLBACK_EXT[media_type]
+
+
+def decode_data_uri(uri: str) -> tuple[bytes, str] | None:
+    """Decodifica ``data:image/png;base64,...``. Devuelve (bytes, content-type)."""
+    try:
+        header, payload = uri.split(",", 1)
+    except ValueError:
+        return None
+    meta = header[5:]
+    content_type = meta.split(";")[0] or "text/plain"
+    try:
+        if ";base64" in meta:
+            return base64.b64decode(payload, validate=False), content_type
+        return unquote_to_bytes(payload), content_type
+    except (binascii.Error, ValueError):
+        return None
 
 
 class UniversalDomainCrawler:
@@ -50,97 +130,138 @@ class UniversalDomainCrawler:
         download_av: bool = True,
         resume: bool = True,
         logger: Callable[[str], None] = print,
+        engine: str = "auto",
+        browser_path: str | None = None,
+        respect_robots: bool = True,
+        max_media_mb: float | None = 200,
+        ignore_https_errors: bool = False,
     ):
-        self.start_url = self.normalize_url(start_url)
+        if engine not in ("auto", "browser", "static"):
+            raise ValueError(f"motor desconocido: {engine}")
+        self.start_url = normalize_url(start_url)
         parsed = urlparse(self.start_url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(f"URL inicial no válida: {start_url!r}")
+        self.base_host = parsed.hostname.lower()
         self.base_netloc = parsed.netloc.lower()
-        self.root_domain = ".".join(self.base_netloc.split(".")[-2:])
-        self.path_prefix = path_prefix or ""
+        self.root_domain = root_domain(self.base_host)
+        self.path_prefix = normalize_prefix(path_prefix)
         self.allow_subdomains = allow_subdomains
 
-        self.output_dir = output_dir
+        self.output_dir = Path(output_dir)
         self.media_dir = self.output_dir / "media"
         self.state_file = self.output_dir / "crawl_state.json"
         self.media_dir.mkdir(parents=True, exist_ok=True)
 
-        self.max_pages = max_pages
-        self.max_depth = max_depth
-        self.delay = delay
-        self.timeout_ms = timeout_ms
+        self.max_pages = max(1, int(max_pages))
+        self.max_depth = max(0, int(max_depth))
+        self.delay = max(0.0, float(delay))
+        self.timeout_ms = int(timeout_ms)
         self.block_ad_requests = block_ad_requests
         self.download_av = download_av
         self.resume = resume
         self.log = logger
+        self.engine = engine
+        self.browser_path = browser_path
+        self.respect_robots = respect_robots
+        self.max_media_bytes = int(max_media_mb * 1024 * 1024) if max_media_mb else None
+        self.ignore_https_errors = ignore_https_errors
 
         self.ad_cleaner = AdCleaner()
         self.visited: set[str] = set()
         self.downloaded_media: dict[str, str] = {}
+        self.failed_media: set[str] = set()
         self.pages: list[dict] = []
+        self.content_hashes: set[str] = set()
+        self.queue: deque[tuple[str, int]] = deque()
+        self.interrupted = False
+        self.engine_used: str | None = None
+        self._robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
 
         if self.resume and self.state_file.exists():
             self._load_state()
 
+    # ------------------------------------------------------------------ #
+    # Compatibilidad con la API original
+    # ------------------------------------------------------------------ #
     @staticmethod
     def normalize_url(url: str) -> str:
-        clean_url, _ = urldefrag(url.strip())
-        parsed = urlparse(clean_url)
-        filtered_query = [
-            (k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True)
-            if k.lower() not in TRACKING_QUERY_PARAMS
-        ]
-        new_query = urlencode(filtered_query)
-        path = parsed.path or "/"
-        if path != "/" and path.endswith("/"):
-            path = path.rstrip("/")
-        return urlunparse((
-            parsed.scheme.lower(),
-            parsed.netloc.lower(),
-            path,
-            parsed.params,
-            new_query,
-            "",
-        ))
+        return normalize_url(url)
 
+    @staticmethod
+    def _safe_filename(url: str, fallback_ext: str = ".bin") -> str:
+        return safe_filename(url, os.path.splitext(urlparse(url).path)[1] or fallback_ext)
+
+    # ------------------------------------------------------------------ #
+    # Alcance
+    # ------------------------------------------------------------------ #
     def _is_allowed_url(self, url: str) -> bool:
         parsed = urlparse(url)
         if parsed.scheme not in ("http", "https"):
             return False
-
-        host = parsed.netloc.lower()
+        host = (parsed.hostname or "").lower()
         if self.allow_subdomains:
             domain_ok = host == self.root_domain or host.endswith(f".{self.root_domain}")
         else:
-            domain_ok = host == self.base_netloc
-
+            domain_ok = parsed.netloc.lower() == self.base_netloc
         if not domain_ok:
             return False
-
-        if self.path_prefix and not parsed.path.startswith(self.path_prefix):
+        if not path_in_prefix(parsed.path, self.path_prefix):
             return False
-
-        ext = os.path.splitext(parsed.path.lower())[1]
-        if ext in SKIP_EXTENSIONS:
+        if has_skipped_extension(parsed.path):
             return False
-
         return True
 
-    @staticmethod
-    def _safe_filename(url: str, fallback_ext: str = ".bin") -> str:
-        parsed = urlparse(url)
-        base = os.path.basename(parsed.path)
-        name, ext = os.path.splitext(base)
-        ext = ext.lower() if ext else fallback_ext
-        safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", name)[:40] or "asset"
-        digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
-        return f"{safe_name}_{digest}{ext}"
+    def _adopt_start_redirect(self, final_url: str) -> None:
+        parsed = urlparse(final_url)
+        if parsed.netloc.lower() != self.base_netloc and parsed.hostname:
+            self.log(f"[i] La URL inicial redirige a {parsed.netloc}; se ajusta el alcance.")
+            self.base_netloc = parsed.netloc.lower()
+            self.base_host = parsed.hostname.lower()
+            self.root_domain = root_domain(self.base_host)
 
+    def _robots_allows(self, fetcher, url: str) -> bool:
+        if not self.respect_robots:
+            return True
+        parsed = urlparse(url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        if origin not in self._robots:
+            parser = None
+            text = fetcher.fetch_text(urlunparse((parsed.scheme, parsed.netloc, "/robots.txt", "", "", "")))
+            if text is not None:
+                parser = urllib.robotparser.RobotFileParser()
+                parser.parse(text.splitlines())
+            self._robots[origin] = parser
+        parser = self._robots[origin]
+        if parser is None:
+            return True
+        return parser.can_fetch(USER_AGENT, url) and parser.can_fetch("WebBookArchiver", url)
+
+    # ------------------------------------------------------------------ #
+    # Persistencia
+    # ------------------------------------------------------------------ #
     def _save_state(self) -> None:
         payload = {
+            "version": STATE_VERSION,
+            "start_url": self.start_url,
             "visited": sorted(self.visited),
+            "queue": [[u, d] for u, d in self.queue],
             "downloaded_media": self.downloaded_media,
+            "content_hashes": sorted(self.content_hashes),
             "pages": self.pages,
         }
-        self.state_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Escritura atómica: un corte a mitad no deja el JSON corrupto.
+        fd, tmp = tempfile.mkstemp(prefix=".crawl_state_", suffix=".json", dir=self.output_dir)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+            os.replace(tmp, self.state_file)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
 
     def _load_state(self) -> None:
         try:
@@ -148,294 +269,205 @@ class UniversalDomainCrawler:
             self.visited = set(data.get("visited", []))
             self.downloaded_media = data.get("downloaded_media", {})
             self.pages = data.get("pages", [])
-            self.log(f"[i] Estado previo cargado: {len(self.pages)} páginas ya almacenadas.")
+            self.content_hashes = set(data.get("content_hashes", []))
+            if not self.content_hashes:
+                self.content_hashes = {self._content_hash(p["blocks"]) for p in self.pages}
+            self.queue = deque((u, int(d)) for u, d in data.get("queue", []))
+            if "queue" not in data:
+                # Estado de la versión 1 (sin cola guardada): se reconstruye la
+                # frontera volviendo a visitar las páginas ya almacenadas.
+                self.visited -= {p["url"] for p in self.pages}
+            self.log(f"[i] Estado previo cargado: {len(self.pages)} páginas ya almacenadas, "
+                     f"{len(self.queue)} pendientes en cola.")
         except Exception as exc:
             self.log(f"[!] No se pudo cargar estado previo ({exc}). Se inicia desde cero.")
-
-    def _download_media(self, context, media_url: str, media_type: str) -> str | None:
-        if media_type in ("audio", "video") and not self.download_av:
-            return None
-
-        media_url = self.normalize_url(media_url)
-        if not media_url or media_url.startswith("data:") or self.ad_cleaner.is_ad_url(media_url):
-            return None
-
-        if media_url in self.downloaded_media:
-            cached = Path(self.downloaded_media[media_url])
-            if cached.exists():
-                return str(cached)
-
-        fallback_map = {"image": ".jpg", "audio": ".mp3", "video": ".mp4"}
-        try:
-            resp = context.request.get(media_url, timeout=self.timeout_ms)
-            if not resp.ok:
-                return None
-
-            content_type = resp.headers.get("content-type", "").lower()
-            ext = os.path.splitext(urlparse(media_url).path.lower())[1]
-            if not ext:
-                if "png" in content_type:
-                    ext = ".png"
-                elif "webp" in content_type:
-                    ext = ".webp"
-                elif "gif" in content_type:
-                    ext = ".gif"
-                elif "svg" in content_type:
-                    return None
-                elif "mpeg" in content_type and media_type == "audio":
-                    ext = ".mp3"
-                elif "ogg" in content_type and media_type == "audio":
-                    ext = ".ogg"
-                elif "mp4" in content_type and media_type == "video":
-                    ext = ".mp4"
-                elif "webm" in content_type and media_type == "video":
-                    ext = ".webm"
-                else:
-                    ext = fallback_map.get(media_type, ".bin")
-
-            if ext == ".svg":
-                return None
-
-            filename = self._safe_filename(media_url, ext)
-            dest = self.media_dir / filename
-            dest.write_bytes(resp.body())
-            self.downloaded_media[media_url] = str(dest)
-            return str(dest)
-        except Exception as exc:
-            self.log(f"[!] Error descargando {media_type} ({media_url}): {exc}")
-            return None
-
-    def _render_page(self, context, url: str) -> tuple[str | None, list[str]]:
-        page = context.new_page()
-        discovered_media_urls: list[str] = []
-
-        try:
-            if self.block_ad_requests:
-                def route_handler(route):
-                    req_url = route.request.url
-                    if self.ad_cleaner.is_ad_url(req_url):
-                        route.abort()
-                    else:
-                        route.continue_()
-
-                page.route("**/*", route_handler)
-
-            def on_response(response):
-                try:
-                    ct = response.headers.get("content-type", "").lower()
-                    if ct.startswith("audio/") or ct.startswith("video/"):
-                        discovered_media_urls.append(response.url)
-                except Exception:
-                    pass
-
-            page.on("response", on_response)
-
-            page.goto(url, wait_until="domcontentloaded", timeout=self.timeout_ms)
-            try:
-                page.wait_for_load_state("networkidle", timeout=7000)
-            except PlaywrightTimeout:
-                pass
-
-            page.evaluate("""
-                async () => {
-                    const step = Math.max(350, Math.floor(window.innerHeight * 0.85));
-                    const maxScroll = Math.min(document.body.scrollHeight, 15000);
-                    for (let y = 0; y < maxScroll; y += step) {
-                        window.scrollTo(0, y);
-                        await new Promise(r => setTimeout(r, 110));
-                    }
-                    window.scrollTo(0, 0);
-                }
-            """)
-            page.wait_for_timeout(350)
-            return page.content(), discovered_media_urls
-        except Exception as exc:
-            self.log(f"[!] Error renderizando {url}: {exc}")
-            return None, []
-        finally:
-            page.close()
+            self.visited, self.downloaded_media, self.pages = set(), {}, []
+            self.content_hashes, self.queue = set(), deque()
 
     @staticmethod
-    def _pick_best_srcset(srcset: str) -> str | None:
-        candidates = []
-        for entry in srcset.split(","):
-            parts = entry.strip().split()
-            if not parts:
-                continue
-            u = parts[0]
-            weight = 1
-            if len(parts) > 1 and parts[1].endswith("w") and parts[1][:-1].isdigit():
-                weight = int(parts[1][:-1])
-            candidates.append((weight, u))
-        if not candidates:
+    def _content_hash(blocks: list[dict]) -> str:
+        sig = json.dumps([{k: v for k, v in b.items() if k != "path"} for b in blocks],
+                         ensure_ascii=False, sort_keys=True)
+        return hashlib.sha256(sig.encode("utf-8")).hexdigest()
+
+    # ------------------------------------------------------------------ #
+    # Medios
+    # ------------------------------------------------------------------ #
+    def _media_path(self, rel: str) -> Path:
+        p = Path(rel)
+        return p if p.is_absolute() else self.output_dir / p
+
+    def _download_media(self, fetcher, media_url: str, media_type: str) -> str | None:
+        """Descarga un medio y devuelve su ruta relativa (``media/xxx.ext``)."""
+        if media_type in ("audio", "video") and not self.download_av:
             return None
-        candidates.sort(key=lambda x: x[0], reverse=True)
-        return candidates[0][1]
+        if not media_url or self.ad_cleaner.is_ad_url(media_url):
+            return None
 
-    def _extract_table(self, table_el: Tag) -> list[list[str]]:
-        rows: list[list[str]] = []
-        for tr in table_el.find_all("tr"):
-            cells = [td.get_text(" ", strip=True) for td in tr.find_all(["th", "td"])]
-            if any(cells):
-                rows.append(cells)
-        return rows
+        is_data = media_url.startswith("data:")
+        key = "data:" + hashlib.sha256(media_url.encode()).hexdigest() if is_data else media_url
+        if key in self.downloaded_media and self._media_path(self.downloaded_media[key]).exists():
+            return self.downloaded_media[key]
+        if key in self.failed_media:
+            return None
 
-    def _extract_content(
-        self,
-        context,
-        page_url: str,
-        html: str,
-        sniffed_media: list[str],
-    ) -> tuple[str, list[dict], list[str]]:
-        soup = BeautifulSoup(html, "lxml")
+        try:
+            if is_data:
+                if media_type != "image":
+                    return None
+                decoded = decode_data_uri(media_url)
+                if not decoded or len(decoded[0]) < 64:
+                    return None  # marcadores de posición diminutos
+                body, content_type = decoded
+            else:
+                res = fetcher.fetch_bytes(media_url, self.max_media_bytes)
+                body, content_type = res.body, res.content_type
 
-        raw_links: list[str] = []
-        for a in soup.find_all("a", href=True):
-            if self.ad_cleaner.is_ad_or_noise(a):
-                continue
-            href = self.normalize_url(urljoin(page_url, a["href"]))
-            if self._is_allowed_url(href):
-                raw_links.append(href)
+            ext = guess_media_ext(media_url if not is_data else "", content_type, media_type, body)
+            if not ext:
+                self.failed_media.add(key)
+                return None
+            filename = safe_filename(key, ext)
+            (self.media_dir / filename).write_bytes(body)
+            rel = f"media/{filename}"
+            self.downloaded_media[key] = rel
+            return rel
+        except MediaTooLarge as exc:
+            self.log(f"[!] {media_type} omitido por tamaño ({exc}): {media_url}")
+        except (FetchError, OSError) as exc:
+            self.log(f"[!] Error descargando {media_type} ({media_url[:120]}): {exc}")
+        self.failed_media.add(key)
+        return None
 
-        soup = self.ad_cleaner.clean(soup)
-
-        title_tag = soup.find("title")
-        h1_tag = soup.find("h1")
-        title = (
-            (h1_tag.get_text(" ", strip=True) if h1_tag else "")
-            or (title_tag.get_text(" ", strip=True) if title_tag else "")
-            or page_url
+    # ------------------------------------------------------------------ #
+    # Motor
+    # ------------------------------------------------------------------ #
+    def _open_fetcher(self):
+        static = StaticFetcher(self.timeout_ms, ignore_https_errors=self.ignore_https_errors)
+        if self.engine == "static":
+            return static
+        if not playwright_available():
+            if self.engine == "browser":
+                raise RuntimeError("Playwright no está instalado (pip install playwright).")
+            self.log("[!] Playwright no disponible: se usa el motor estático (sin JavaScript).")
+            return static
+        browser = BrowserFetcher(
+            self.timeout_ms, block_ads=self.block_ad_requests, browser_path=self.browser_path,
+            ignore_https_errors=self.ignore_https_errors, cleaner=self.ad_cleaner,
         )
+        try:
+            browser.__enter__()
+            return browser
+        except Exception as exc:
+            first_line = str(exc).strip().splitlines()[0] if str(exc).strip() else repr(exc)
+            if self.engine == "browser":
+                raise RuntimeError(
+                    f"No se pudo iniciar Chromium: {first_line}\n"
+                    "    Ejecuta 'web-book-archiver --install-browser' o indica --browser-path."
+                ) from exc
+            self.log(f"[!] No se pudo iniciar Chromium ({first_line}).")
+            self.log("    Se usa el motor estático (sin JavaScript). Para webs SPA ejecuta "
+                     "'--install-browser' una vez.")
+            return static
 
-        container = soup.find("main") or soup.find("article") or soup.body or soup
-        blocks: list[dict] = []
-        seen_media_in_page: set[str] = set()
-
-        for el in container.find_all(CONTENT_TAGS):
-            if el.name != "table" and el.find_parent("table") is not None:
-                continue
-            if el.name == "p" and el.find_parent(["li", "blockquote"]) is not None:
-                continue
-
-            name = el.name
-            if name in ("h1", "h2", "h3", "h4"):
-                txt = el.get_text(" ", strip=True)
-                if txt:
-                    blocks.append({"type": "heading", "level": name, "text": txt})
-
-            elif name in ("p", "li", "blockquote"):
-                txt = el.get_text(" ", strip=True)
-                if len(txt) > 1:
-                    blocks.append({"type": "text", "tag": name, "text": txt})
-
-            elif name == "pre":
-                code_txt = el.get_text("\n", strip=True)
-                if code_txt:
-                    blocks.append({"type": "code", "text": code_txt})
-
-            elif name == "table":
-                rows = self._extract_table(el)
-                if rows:
-                    blocks.append({"type": "table", "rows": rows})
-
-            elif name == "img":
-                w = el.get("width")
-                h = el.get("height")
-                if w and h and str(w).isdigit() and str(h).isdigit():
-                    if int(w) <= 3 or int(h) <= 3:
-                        continue
-
-                src = (
-                    el.get("src")
-                    or el.get("data-src")
-                    or el.get("data-lazy-src")
-                    or (self._pick_best_srcset(el["srcset"]) if el.get("srcset") else None)
-                )
-                if src:
-                    abs_src = urljoin(page_url, src)
-                    if abs_src not in seen_media_in_page:
-                        seen_media_in_page.add(abs_src)
-                        local_path = self._download_media(context, abs_src, "image")
-                        if local_path:
-                            blocks.append({
-                                "type": "image",
-                                "path": local_path,
-                                "alt": el.get("alt", "").strip(),
-                                "url": abs_src,
-                            })
-
-            elif name in ("audio", "video"):
-                src = el.get("src")
-                if not src:
-                    source_el = el.find("source")
-                    src = source_el.get("src") if source_el else None
-                if src:
-                    abs_src = urljoin(page_url, src)
-                    if abs_src not in seen_media_in_page:
-                        seen_media_in_page.add(abs_src)
-                        local_path = self._download_media(context, abs_src, name)
-                        blocks.append({
-                            "type": name,
-                            "path": local_path,
-                            "url": abs_src,
-                        })
-
-        for m_url in sniffed_media:
-            if m_url not in seen_media_in_page and not self.ad_cleaner.is_ad_url(m_url):
-                seen_media_in_page.add(m_url)
-                m_type = "video" if any(ext in m_url.lower() for ext in (".mp4", ".webm", ".mov")) else "audio"
-                local_path = self._download_media(context, m_url, m_type)
-                blocks.append({"type": m_type, "path": local_path, "url": m_url})
-
-        return title, blocks, list(dict.fromkeys(raw_links))
-
+    # ------------------------------------------------------------------ #
+    # Bucle principal
+    # ------------------------------------------------------------------ #
     def crawl(self) -> list[dict]:
-        queue: deque[tuple[str, int]] = deque([(self.start_url, 0)])
-        queued_urls: set[str] = {self.start_url}
+        if not self.queue and (self.start_url not in self.visited or not self.pages):
+            # Primera ejecución, o una anterior que falló en la propia URL inicial.
+            self.visited.discard(self.start_url)
+            self.queue.append((self.start_url, 0))
+        if not self.queue and self.pages and len(self.pages) < self.max_pages:
+            self.log("[i] No quedan páginas pendientes en la cola del estado previo.")
+        queued_urls: set[str] = {u for u, _ in self.queue}
 
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(
-                user_agent=(
-                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                    "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
-                ),
-                viewport={"width": 1366, "height": 900},
-                ignore_https_errors=True,
-            )
+        fetcher = self._open_fetcher()
+        self.engine_used = fetcher.name
+        self.log(f"[i] Motor: {'Chromium (Playwright)' if fetcher.name == 'browser' else 'estático (urllib)'}")
+        attempts = 0
+        in_progress: tuple[str, int] | None = None
+        max_attempts = self.max_pages * 10  # evita bucles infinitos en webs sin contenido
+        try:
+            while self.queue and len(self.pages) < self.max_pages and attempts < max_attempts:
+                current_url, depth = self.queue.popleft()
+                if current_url in self.visited:
+                    continue
+                self.visited.add(current_url)
+                in_progress = (current_url, depth)
 
-            try:
-                while queue and len(self.pages) < self.max_pages:
-                    current_url, depth = queue.popleft()
-                    if current_url in self.visited:
-                        continue
+                if not self._robots_allows(fetcher, current_url):
+                    self.log(f"[-] Bloqueada por robots.txt: {current_url}")
+                    in_progress = None
+                    continue
 
-                    self.visited.add(current_url)
-                    html, sniffed_media = self._render_page(context, current_url)
-                    if not html:
-                        continue
-
-                    self.log(f"[{len(self.pages) + 1}/{self.max_pages}] (prof. {depth}) {current_url}")
-                    title, blocks, links = self._extract_content(context, current_url, html, sniffed_media)
-
-                    if blocks:
-                        self.pages.append({
-                            "url": current_url,
-                            "depth": depth,
-                            "title": title,
-                            "blocks": blocks,
-                        })
-                        self._save_state()
-
-                    if depth < self.max_depth:
-                        for link in links:
-                            if link not in self.visited and link not in queued_urls:
-                                queued_urls.add(link)
-                                queue.append((link, depth + 1))
-
+                attempts += 1
+                result = fetcher.render(current_url)
+                if result.html is None:
+                    self.log(f"[!] No se pudo obtener {current_url}: {result.error}")
+                    in_progress = None
+                    self._save_state()
                     time.sleep(self.delay)
+                    continue
+
+                # Si hubo redirección, se trabaja con la URL final.
+                page_url = normalize_url(result.final_url or current_url)
+                if page_url != current_url:
+                    if depth == 0 and current_url == self.start_url:
+                        # p. ej. ejemplo.com -> www.ejemplo.com: el alcance sigue a la redirección.
+                        self._adopt_start_redirect(page_url)
+                    elif page_url in self.visited or not self._is_allowed_url(page_url):
+                        self.log(f"[-] Redirección repetida o fuera de alcance: {current_url} -> {page_url}")
+                        in_progress = None
+                        continue
+                    self.visited.add(page_url)
+
+                extracted = extract_content(
+                    result.html,
+                    page_url,
+                    download=lambda u, t: self._download_media(fetcher, u, t),
+                    is_allowed_link=self._is_allowed_url,
+                    sniffed_media=result.sniffed_media,
+                    cleaner=self.ad_cleaner,
+                )
+
+                if extracted.blocks:
+                    digest = self._content_hash(extracted.blocks)
+                    if digest in self.content_hashes:
+                        self.log(f"[=] Contenido duplicado, se omite: {page_url}")
+                    else:
+                        self.content_hashes.add(digest)
+                        self.pages.append({
+                            "url": page_url,
+                            "depth": depth,
+                            "title": extracted.title,
+                            "blocks": extracted.blocks,
+                        })
+                        self.log(f"[{len(self.pages)}/{self.max_pages}] (prof. {depth}) {page_url}")
+                else:
+                    self.log(f"[-] Sin contenido editorial: {page_url}")
+
+                if depth < self.max_depth:
+                    for link in extracted.links:
+                        if link not in self.visited and link not in queued_urls:
+                            queued_urls.add(link)
+                            self.queue.append((link, depth + 1))
+
+                in_progress = None
+                self._save_state()
+                if self.queue and len(self.pages) < self.max_pages:
+                    time.sleep(self.delay)
+        except KeyboardInterrupt:
+            self.interrupted = True
+            if in_progress is not None:
+                # La página a medias se vuelve a poner la primera de la cola.
+                self.visited.discard(in_progress[0])
+                self.queue.appendleft(in_progress)
+            self.log("\n[!] Interrumpido por el usuario. Se guarda el progreso.")
+        finally:
+            try:
+                self._save_state()
             finally:
-                context.close()
-                browser.close()
+                fetcher.__exit__(None, None, None)
 
         return self.pages
