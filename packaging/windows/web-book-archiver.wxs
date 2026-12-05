@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Instalador MSI de Web Book Archiver (compatible con wixl/msitools y WiX 3). -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Web Book Archiver" Language="1034" Codepage="1252"
+           Version="$(var.Version)" Manufacturer="Web Book Archiver"
+           UpgradeCode="5B1F2C1E-8E4A-4C9B-9D7A-2F0A6B3E7C41">
+    <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine"
+             Description="Web Book Archiver $(var.Version)" Comments="Archiva sitios web en EPUB y PDF" />
+    <MajorUpgrade DowngradeErrorMessage="Ya hay instalada una versión más reciente de Web Book Archiver." />
+    <Media Id="1" Cabinet="wba.cab" EmbedCab="yes" />
+    <Icon Id="AppIcon" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Web Book Archiver" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AppMenuFolder" Name="Web Book Archiver" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="PathEnv" Guid="8C0E4D33-1A55-4F0B-9B2E-6A2D1E0F7B10" Win64="yes">
+        <!-- wixl no admite <Environment>: se registra en "App Paths" y el acceso
+             directo de consola antepone la carpeta de instalación al PATH. -->
+        <RegistryValue Root="HKLM" Key="Software\WebBookArchiver" Name="InstallDir"
+                       Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\web-book-archiver.exe"
+                       Type="string" Value="[INSTALLDIR]web-book-archiver.exe" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\web-book-archiver.exe"
+                       Name="Path" Type="string" Value="[INSTALLDIR]" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="AppMenuFolder">
+      <Component Id="MenuShortcuts" Guid="2E7B6C1D-4F3A-4E58-8C11-9A0B7D5E3F22" Win64="yes">
+        <Shortcut Id="ConsoleShortcut" Name="Web Book Archiver (consola)"
+                  Description="Abre una consola lista para usar web-book-archiver"
+                  Target="[SystemFolder]cmd.exe"
+                  Arguments="/k &quot;set PATH=[INSTALLDIR];%PATH%&amp;&amp; chcp 65001 &gt;nul &amp;&amp; web-book-archiver --help&quot;"
+                  WorkingDirectory="PersonalFolder" Icon="AppIcon" />
+        <Shortcut Id="ManualShortcut" Name="Manual de usuario"
+                  Target="[INSTALLDIR]_internal\docs\MANUAL_USUARIO.md" />
+        <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\WebBookArchiver" Name="menu"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="Main" Title="Web Book Archiver" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="PathEnv" />
+      <ComponentRef Id="MenuShortcuts" />
+    </Feature>
+  </Product>
+</Wix>

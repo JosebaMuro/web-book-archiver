@@ -1,1 +1,291 @@
-# Documentación Técnica — Web Book Archiver (en redacción)
+# Documentación Técnica — Web Book Archiver
+
+Versión 1.1.0
+
+## 1. Arquitectura del sistema
+
+```text
+web-book-archiver/
+├── main.py                    # Punto de entrada (delegado en src/cli.py)
+├── requirements.txt           # Dependencias de ejecución
+├── requirements-dev.txt       # + pytest y PyInstaller
+├── pyproject.toml             # Metadatos; instala el comando "web-book-archiver"
+├── src/
+│   ├── __init__.py            # __version__
+│   ├── __main__.py            # python -m src
+│   ├── cli.py                 # argparse, validación, orquestación y códigos de salida
+│   ├── urls.py                # Normalización de URL, alcance, nombres de fichero
+│   ├── ad_filter.py           # Motor heurístico de detección y poda de publicidad/ruido
+│   ├── fetchers.py            # Motores de descarga: BrowserFetcher (Playwright) y StaticFetcher (urllib)
+│   ├── extractor.py           # HTML -> bloques tipados (función pura, sin red)
+│   ├── crawler.py             # Cola BFS, robots.txt, medios, deduplicación y reanudación
+│   ├── builders.py            # Generadores EPUB 3 y PDF (WeasyPrint)
+│   └── runtime_env.py         # Configuración de fuentes en los ejecutables empaquetados
+├── tests/                     # 60 pruebas pytest + sitio web de prueba (fixtures/site)
+├── scripts/                   # install.sh, install.bat, install_termux.sh
+├── packaging/                 # PyInstaller, .deb, .run, AppImage, MSI, fuentes DejaVu, icono
+├── .github/workflows/build.yml# CI: tests + paquetes Linux y Windows + Release
+└── docs/
+```
+
+Dependencias: `playwright`, `beautifulsoup4`, `lxml`, `ebooklib`, `weasyprint`.
+Playwright y WeasyPrint se importan de forma diferida: si faltan, la herramienta sigue
+funcionando con el motor estático y/o generando solo EPUB.
+
+## 2. Flujo de procesamiento
+
+```text
+CLI ─► UniversalDomainCrawler.crawl()
+          │  cola BFS (url, profundidad) ◄──────────────┐
+          ▼                                             │
+       robots.txt ─► Fetcher.render(url) ─► extract_content() ─► enlaces permitidos
+                         │                       │
+                         │                       └─► descarga de medios (callback)
+                         ▼
+                   crawl_state.json (tras cada página, escritura atómica)
+          ▼
+       build_epub() / build_pdf()
+```
+
+### 2.1 Normalización y alcance (`urls.py`)
+
+- `normalize_url`: elimina el fragmento y los parámetros de seguimiento (`utm_*`,
+  `fbclid`, `gclid`, `msclkid`, `_ga`…), pasa esquema y host a minúsculas, elimina el
+  puerto por defecto, la barra final y `/index.html` (solo sin query). Es idempotente.
+- `root_domain`: dominio registrable aproximado con una lista de sufijos compuestos
+  (`co.uk`, `com.es`, `github.io`…). Las IP y `localhost` se tratan como dominio propio.
+- `path_in_prefix`: `--prefix /docs` acepta `/docs` y `/docs/…`, nunca `/docsxyz`.
+- Se descartan enlaces a ficheros binarios (`SKIP_EXTENSIONS`), `mailto:`, `tel:` y
+  `javascript:`.
+
+### 2.2 Motores de descarga (`fetchers.py`)
+
+| | `BrowserFetcher` | `StaticFetcher` |
+|---|---|---|
+| Tecnología | Chromium headless (Playwright) | `urllib` (biblioteca estándar) |
+| JavaScript / SPA | Sí | No |
+| Bloqueo de red publicitaria | `page.route("**/*")` aborta dominios de `AD_DOMAINS` | n/a (no carga subrecursos) |
+| Medios dinámicos | Escucha `response` y captura `audio/*` y `video/*` | No |
+| Lazy-loading | Scroll incremental (hasta 15 000 px) | No |
+| Requisitos | Chromium (`--install-browser`) | Ninguno |
+
+`--engine auto` intenta abrir Chromium y, si falla (no instalado, librerías del sistema
+ausentes), registra el motivo y usa el motor estático. Con `--engine browser` el fallo es
+un error explícito. Ambos rechazan respuestas HTTP ≥ 400 y contenidos no HTML.
+
+`install_browser()` invoca el driver incluido en el paquete `playwright`
+(`compute_driver_executable()` + `install chromium`), por lo que funciona también dentro
+de los ejecutables de PyInstaller sin Python instalado.
+
+### 2.3 Filtrado de publicidad (`ad_filter.py`)
+
+- **Capa 1 (red)**: `AdCleaner.is_ad_url` compara el **host** (dominio exacto o subdominio)
+  con `AD_DOMAINS`, más reglas de ruta (`facebook.com/tr`) y prefijos (`adservice.google.*`).
+  La versión original comparaba por subcadena y marcaba URLs legítimas.
+- **Capa 2 (estructura)**: elimina `nav`, `footer`, `aside`, `header` (salvo el `header`
+  de un `article`), `script`, `style`, `iframe`, `form`, `button`, `svg`, `canvas` y nodos
+  ocultos (`hidden`, `aria-hidden="true"`, `display:none`, `visibility:hidden`).
+- **Capa 3 (atributos)**: `AD_KEYWORDS_RE` sobre `id`, `class`, `role`, `aria-label`,
+  `data-*`; protege `p/article/main/section` con más de 450 caracteres.
+- **Capa 4 (texto y píxeles)**: rótulos cortos («Publicidad», «Sponsored»…) e imágenes
+  ≤ 3 px.
+
+### 2.4 Extracción (`extractor.py`)
+
+`extract_content(html, page_url, download, is_allowed_link, sniffed_media)` devuelve
+`ExtractedPage(title, blocks, links)`:
+
+1. Recoge los enlaces **antes** de limpiar (los menús se eliminan después) y respeta `<base href>`.
+2. Título: primer `<h1>` del contenido, si no `<title>`, si no la URL. El `<h1>` usado como
+   título no se repite como bloque.
+3. Contenedor: `<main>` › `<article>` › `<body>`.
+4. Tipos de bloque:
+
+| Tipo | Campos | Origen |
+|---|---|---|
+| `heading` | `level` (h1–h4; h5/h6 → h4), `text` | `h1`–`h6` |
+| `text` | `tag` (`p`, `li`, `blockquote`, `dt`, `dd`), `text`, `depth` (listas) | |
+| `code` | `text` (indentación conservada) | `pre` |
+| `table` | `rows` (lista de filas) | `table` (ignora tablas anidadas) |
+| `image` | `path`, `alt`, `url` | `img` (`src`, `data-src`, `data-lazy-src`, `data-original`, `srcset`, `<picture><source>`, `data:` URI) |
+| `audio` / `video` | `path` (o `null`), `url` | etiquetas o tráfico capturado |
+
+Las descargas se delegan en el callback `download(url, tipo)`, lo que permite probar la
+extracción sin red.
+
+### 2.5 Medios (`crawler.py`)
+
+- Las imágenes se validan por **firma binaria** (PNG, JPEG, GIF, WebP, AVIF): se descartan
+  páginas de error servidas como imagen y se corrige la extensión real. SVG se descarta
+  (puede contener scripts).
+- Audio/vídeo: extensión por `Content-Type` o URL; límite `--max-media-mb` (cabecera
+  `Content-Length` y tamaño real).
+- Nombre: `<nombre-saneado>_<sha256(url)[:12]><ext>` en `media/`. Las rutas se guardan
+  **relativas** (`media/…`), así la carpeta de salida puede moverse.
+- Las descargas fallidas se recuerdan durante la ejecución para no repetirlas.
+
+### 2.6 Bucle de rastreo y persistencia
+
+- BFS con límite de páginas con contenido (`-n`), de profundidad y de intentos
+  (`10 × n`, evita bucles en sitios sin contenido).
+- Redirecciones: se trabaja con la URL final; si la URL inicial redirige a otro host
+  (`ejemplo.com` → `www.ejemplo.com`) el alcance se ajusta.
+- Deduplicación por URL normalizada y por **hash del contenido** (páginas idénticas con
+  distinta URL).
+- `robots.txt` por origen, con caché; se omite con `--ignore-robots`.
+- `crawl_state.json` (versión 2):
+
+```json
+{
+  "version": 2,
+  "start_url": "https://ejemplo.com/",
+  "visited": ["…"],
+  "queue": [["https://ejemplo.com/b", 1]],
+  "downloaded_media": {"https://ejemplo.com/a.png": "media/a_1f2e3d4c5b6a.png"},
+  "content_hashes": ["…"],
+  "pages": [{"url": "…", "depth": 0, "title": "…", "blocks": [ … ]}]
+}
+```
+
+  Se escribe de forma atómica (`tempfile` + `os.replace`) tras cada página. Guardar la
+  **cola** corrige el fallo principal de la versión original: al reanudar, la URL inicial
+  ya estaba visitada y no se añadía ninguna página nueva. Los estados de la versión 1 se
+  migran (las páginas guardadas se vuelven a visitar para reconstruir la cola).
+- Ctrl+C: la página en curso vuelve a la cola, se guarda el estado y se generan los libros
+  con lo obtenido.
+
+### 2.7 Encuadernación (`builders.py`)
+
+- `escape_html` usa `html.escape(quote=True)` y elimina caracteres de control no válidos en
+  XML (la versión original no escapaba la comilla simple y rompía atributos).
+- **EPUB** (`build_epub`): un capítulo XHTML por página, imágenes en `images/` (solo
+  formatos admitidos por EPUB: PNG, JPEG, GIF, WebP; nunca referencias rotas), CSS propio,
+  `toc`, `ncx` y `nav`, identificador `urn:uuid` estable (título + URL inicial), metadatos
+  `dc:date` y `dc:source`.
+- **PDF** (`build_pdf`): HTML5 con `@page` A4, portada, índice con número de página
+  (`target-counter`) y pie «Página X de Y». `base_url` es la URI de la carpeta de salida con
+  barra final, para resolver `media/…`.
+
+### 2.8 CLI (`cli.py`)
+
+Códigos de salida: `0` correcto, `1` error, `2` sin contenido, `64` uso incorrecto.
+`--rebuild` regenera los libros desde `crawl_state.json` sin red.
+
+## 3. Pruebas
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+| Fichero | Cubre |
+|---|---|
+| `test_urls.py` | normalización, dominio raíz, prefijos, nombres de fichero |
+| `test_ad_filter.py` | hosts publicitarios, limpieza estructural, falsos positivos |
+| `test_extractor.py` | bloques, título, código, enlaces, `base`, srcset/picture, data URI, medios |
+| `test_builders.py` | escape, XHTML válido, estructura EPUB, rutas antiguas, PDF |
+| `test_crawler.py` | rastreo real contra servidor local, prefijo, profundidad, reanudación, estado v1 y corrupto, robots.txt, redirecciones, validación de imágenes, límite de tamaño |
+| `test_cli.py` | versión, errores de uso, extremo a extremo, `--rebuild` |
+| `test_browser.py` | SPA renderizada con Chromium (se omite si no hay navegador) |
+
+Variable `WBA_BROWSER_PATH`: Chromium alternativo para las pruebas y la CLI.
+
+## 4. Distribución
+
+### 4.1 Paquetes generados
+
+| Paquete | Cómo se construye | Probado en |
+|---|---|---|
+| `web-book-archiver-1.1.0-src.zip` | `git archive` | — |
+| `web-book-archiver_1.1.0_amd64.deb` | `packaging/linux/build_linux.sh` (PyInstaller + `dpkg-deb`) | Ubuntu 24.04 limpio: instalar, generar EPUB/PDF, desinstalar |
+| `web-book-archiver-1.1.0-x86_64.AppImage` | ídem (`appimagetool` + runtime type2) | Debian 12 mínimo (sin fuentes) |
+| `web-book-archiver-1.1.0-linux-x86_64.run` | ídem (`makeself`) | Fedora 40, usuario sin privilegios; desinstalación |
+| `web-book-archiver-1.1.0-linux-x86_64.tar.gz` | ídem | — |
+| `web-book-archiver-1.1.0-win64.exe` (un solo fichero) | PyInstaller bajo Wine (`packaging/windows/build_windows_wine.sh`) | Wine 9 |
+| `web-book-archiver-1.1.0-win64.msi` | `wixl` (msitools) sobre la carpeta de PyInstaller | Wine: instalación silenciosa, uso y desinstalación |
+| `web-book-archiver-1.1.0-win64-portable.zip` | carpeta de PyInstaller | Wine |
+
+Los binarios Linux se compilan en Ubuntu 22.04, por lo que requieren **glibc ≥ 2.35**.
+Incluyen Python, todas las librerías, Pango/HarfBuzz/fontconfig y fuentes DejaVu
+(`runtime_env.configure_fonts` genera un `fonts.conf` que añade las fuentes incluidas a
+las del sistema: sin ello WeasyPrint fallaba en sistemas sin fuentes).
+
+Los binarios Windows incluyen las DLL de GTK 3.24.31 (Pango, HarfBuzz, fontconfig) del
+*GTK for Windows Runtime Environment Installer*, recogidas por el hook de PyInstaller de
+WeasyPrint.
+
+**Chromium no se incluye** (≈ 150 MB por plataforma, y Playwright exige que coincida con su
+versión): se descarga una vez con `--install-browser` en `~/.cache/ms-playwright` o
+`%LOCALAPPDATA%\ms-playwright`. Sin él, el modo `auto` usa el motor estático.
+
+**MSI**: `wixl` no admite `<Environment>`, así que el instalador no modifica el `PATH`
+global. Registra el programa en `App Paths` y crea en el menú Inicio el acceso
+«Web Book Archiver (consola)», que abre `cmd` con la carpeta de instalación en el `PATH`.
+
+### 4.2 Reconstruir los paquetes
+
+```bash
+# Linux (requiere docker, appimagetool y runtime-x86_64 de AppImage)
+APPIMAGETOOL=/ruta/appimagetool APPIMAGE_RUNTIME=/ruta/runtime-x86_64 \
+  packaging/linux/build_linux_docker.sh dist-packages
+
+# Windows desde Linux (docker tobix/pywine + msitools + runtime GTK extraído)
+packaging/windows/build_windows_wine.sh /ruta/gtk-runtime dist-windows
+```
+
+O, más sencillo, subir el repositorio a GitHub: `.github/workflows/build.yml` ejecuta las
+pruebas (con Chromium real), compila en Linux y en **Windows reales**, prueba los
+binarios, genera el MSI y, al crear una etiqueta `v1.1.0`, publica todo en una Release.
+
+### 4.3 Android (APK)
+
+No se distribuye un APK, por razones técnicas:
+
+1. **Playwright no tiene Chromium para Android**: sus navegadores solo existen para
+   Windows, macOS y Linux x86_64/arm64 de escritorio. En Android solo podría usarse un
+   WebView, que exigiría reescribir el motor de renderizado.
+2. **WeasyPrint** depende de Pango/HarfBuzz/fontconfig nativos, que no forman parte de las
+   recetas estándar de python-for-android/Chaquopy.
+3. Es una herramienta de línea de comandos; un APK requiere además una interfaz táctil.
+
+Un APK «de verdad» sería un proyecto nuevo (interfaz Kivy/BeeWare + motor estático +
+solo EPUB). Alternativas viables hoy:
+
+- Generar el EPUB en el ordenador y leerlo en el móvil (opción recomendada).
+- **Termux** (no probado en dispositivo): `scripts/install_termux.sh` instala las
+  dependencias sin Playwright y se usa `--engine static`.
+
+## 5. Puntos de extensión
+
+- **Reglas de limpieza**: `AD_DOMAINS`, `AD_KEYWORDS_RE`, `AD_TEXT_LABELS_RE` en
+  `src/ad_filter.py`.
+- **Nuevo motor**: cualquier clase con `render(url) -> RenderResult`,
+  `fetch_bytes(url, max_bytes) -> BytesResult`, `fetch_text(url)`, `name` y protocolo de
+  contexto, devuelta por `UniversalDomainCrawler._open_fetcher`.
+- **Autenticación / cookies**: en `BrowserFetcher.__enter__`, pasar
+  `storage_state="auth.json"` a `browser.new_context(...)`.
+- **Nuevos formatos de salida**: consumen la lista `pages` (o `crawl_state.json`); ver
+  `build_epub`/`build_pdf`.
+- **Procesamiento multimedia** (p. ej. transcripción con Whisper): los bloques `audio` y
+  `video` de `crawl_state.json` contienen la ruta local relativa a la carpeta de salida.
+
+## 6. Cambios respecto al código original del dossier
+
+| Problema en el original | Corrección |
+|---|---|
+| Reanudar no añadía páginas (la URL inicial ya estaba en `visited` y la cola no se guardaba) | Cola persistida; migración de estados v1 |
+| `crawl_state.json` podía quedar corrupto al interrumpir | Escritura atómica; Ctrl+C guarda y genera libros parciales |
+| `is_ad_url` por subcadena (falsos positivos) | Comparación por host |
+| Atributos HTML con comilla simple sin escapar | `html.escape(quote=True)` y XHTML validado en pruebas |
+| `<pre>` perdía la indentación | Texto original conservado |
+| Listas anidadas duplicaban texto; `<h1>` duplicado con el título | Texto propio por `<li>` con `depth`; se omite el `<h1>` del título |
+| `/` y `/index.html` como páginas distintas; páginas idénticas repetidas | Normalización y hash de contenido |
+| Imágenes no validadas (páginas de error HTML, tipo `image/bin` en el EPUB) | Firma binaria y tipos EPUB válidos; sin referencias rotas |
+| Rutas absolutas de medios en el estado | Rutas relativas (compatibles con las antiguas) |
+| `--prefix /guia` aceptaba `/guiaxyz` | Coincidencia por segmentos |
+| Dominio raíz incorrecto en `co.uk`, IPs, puertos | `root_domain` con sufijos compuestos |
+| `weasyprint` se importaba siempre (sin Pango no arrancaba ni para EPUB) | Importación diferida |
+| Sin Chromium la herramienta no funcionaba | Motor estático y modo `auto`; `--install-browser`, `--browser-path` |
+| No respetaba `robots.txt` | Respetado por defecto |
+| `document.body` nulo o respuestas no HTML abortaban la página | Scroll protegido; control de estado HTTP y tipo de contenido |
+| Parámetros sin validar | Validación de números y URL (se añade `https://` si falta) |

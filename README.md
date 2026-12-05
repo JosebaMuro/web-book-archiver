@@ -7,13 +7,24 @@ offline.
 
 ## Inicio rápido
 
+Con un paquete ya compilado (`.msi`, `.exe`, `.deb`, `.AppImage`, `.run`):
+
 ```bash
-./scripts/install.sh
+web-book-archiver --install-browser     # una vez, para webs con JavaScript
+web-book-archiver https://ejemplo.com -n 20
+```
+
+Desde el código fuente (Python 3.10+):
+
+```bash
+./scripts/install.sh            # Windows: scripts\install.bat
 source .venv/bin/activate
 python main.py https://ejemplo.com -n 20
 ```
 
-Consulta la documentación completa en:
+Pruebas: `pip install -r requirements-dev.txt && python -m pytest -q`
 
-- docs/MANUAL_USUARIO.md
-- docs/DOCUMENTACION_TECNICA.md
+## Documentación
+
+- [Manual de usuario](docs/MANUAL_USUARIO.md)
+- [Documentación técnica](docs/DOCUMENTACION_TECNICA.md) (arquitectura, pruebas, empaquetado)

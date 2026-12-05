@@ -30,8 +30,9 @@ necesarias: **no hace falta instalar Python**.
 
 | Sistema | Paquete | Cómo instalar |
 |---|---|---|
-| Windows 10/11 (64 bits) | `web-book-archiver-1.1.0-win64.msi` | Doble clic y seguir el asistente. Añade el programa al `PATH`. |
-| Windows (portable) | `web-book-archiver-1.1.0-win64.exe` | No requiere instalación: se ejecuta desde una consola (`cmd` o PowerShell). |
+| Windows 10/11 (64 bits) | `web-book-archiver-1.1.0-win64.msi` | Doble clic y seguir el asistente. Después abre «Web Book Archiver (consola)» desde el menú Inicio. |
+| Windows (portable) | `web-book-archiver-1.1.0-win64.exe` | Un solo fichero, sin instalación: se ejecuta desde una consola (`cmd` o PowerShell). |
+| Windows (portable, carpeta) | `web-book-archiver-1.1.0-win64-portable.zip` | Descomprimir y ejecutar `web-book-archiver.exe` desde una consola. Arranca más rápido que el `.exe` único. |
 | Debian / Ubuntu / Mint | `web-book-archiver_1.1.0_amd64.deb` | `sudo apt install ./web-book-archiver_1.1.0_amd64.deb` |
 | Cualquier Linux (AppImage) | `web-book-archiver-1.1.0-x86_64.AppImage` | `chmod +x` y ejecutar. No instala nada. |
 | Cualquier Linux (instalador) | `web-book-archiver-1.1.0-linux-x86_64.run` | `sh web-book-archiver-1.1.0-linux-x86_64.run` |
@@ -39,6 +40,11 @@ necesarias: **no hace falta instalar Python**.
 
 Los paquetes Linux funcionan en distribuciones con glibc 2.35 o superior
 (Ubuntu 22.04+, Debian 12+, Fedora 36+, Linux Mint 21+…).
+
+> **Windows y el `.exe`**: es un programa de consola. Si haces doble clic se abre y se
+> cierra enseguida; ábrelo desde `cmd`/PowerShell, o usa el acceso «Web Book Archiver
+> (consola)» que crea el `.msi`. Al no estar firmado digitalmente, SmartScreen puede
+> avisar la primera vez («Más información» → «Ejecutar de todas formas»).
 
 ### 2.1 Primer uso: descargar el navegador (recomendado)
 
@@ -58,7 +64,7 @@ documentación y webs clásicas).
 - **MSI**: Panel de control → Aplicaciones → Web Book Archiver → Desinstalar.
 - **.deb**: `sudo apt remove web-book-archiver`
 - **.run**: `sh web-book-archiver-1.1.0-linux-x86_64.run -- --uninstall`
-- **AppImage / .exe portable**: borrar el fichero.
+- **AppImage / .exe portable / zip**: borrar el fichero o la carpeta.
 - El Chromium descargado está en `~/.cache/ms-playwright` (Linux) o
   `%LOCALAPPDATA%\ms-playwright` (Windows); puedes borrar esa carpeta.
 
