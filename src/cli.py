@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from . import __app_name__, __version__
 from .builders import build_epub, build_pdf
 from .crawler import UniversalDomainCrawler
+from .runtime_env import configure_fonts
 from .urls import ensure_scheme, slugify
 
 EXIT_OK = 0
@@ -108,6 +109,7 @@ def _configure_stdout() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     _configure_stdout()
+    configure_fonts()
     parser = build_parser()
     args = parser.parse_args(argv)
 

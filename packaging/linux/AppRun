@@ -1,0 +1,4 @@
+#!/bin/sh
+# Punto de entrada del AppImage: ejecuta el binario empaquetado.
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/lib/web-book-archiver/web-book-archiver" "$@"
