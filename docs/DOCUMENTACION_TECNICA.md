@@ -371,13 +371,16 @@ herramientas del SDK hacen el resto.
 export ANDROID_HOME=/ruta/al/sdk
 # Firma de publicación (si no se define, se crea una clave de pruebas)
 export WBA_KEYSTORE=/ruta/wba-release.keystore WBA_KEYSTORE_PASS=… WBA_KEY_ALIAS=wba
-android/tools/build_apk.sh      # -> android/build/apk/web-book-archiver-1.1.0-android.apk
+android/tools/build_native.sh   # llama.cpp para arm64-v8a y x86_64 (ver android/native/README.md)
+android/tools/build_apk.sh      # -> android/build/apk/web-book-archiver-1.2.0-android.apk
 ```
 
 Pasos: pruebas de `:core` → `:app:jar` → `aapt2 compile/link` (minSdk 26, targetSdk 35)
-→ R8 (`--release`, reglas en `proguard-rules.pro`) → comprobación de niveles de API
+→ R8 (`--release`, reglas en `proguard-rules.pro`, que conservan los nombres que usa el JNI)
+→ comprobación de niveles de API
 (`check_api_level.py` contra `api-versions.xml`; falla si aparece un uso nuevo que no
-esté en `api-allowlist.txt`) → `zipalign` → `apksigner` (v2+v3) → `apksigner verify`.
+esté en `api-allowlist.txt`) → bibliotecas nativas en `lib/<abi>/` → `zipalign` →
+`apksigner` (v2+v3) → `apksigner verify`.
 
 La clave de firma del APK publicado **no está en el repositorio**. Hay que guardarla:
 sin ella no se pueden publicar actualizaciones que se instalen encima.
@@ -399,4 +402,37 @@ verificar aquí por falta de acceso al Maven de Google).
 
 Prueba manual recomendada en un móvil: archivar `https://example.com` con cada motor,
 una web con JavaScript (motor navegador), detener y reanudar, y abrir EPUB y PDF.
+
+### 7.7 IA: motor local, enrutador y API (1.2.0)
+
+Paquete `com.webbookarchiver.core.llm` (JVM puro, probado en el ordenador) y, en la app,
+`AiConfig`, `AiEngine`, `AiService` y `AiActivity`.
+
+| Pieza | Qué hace |
+|---|---|
+| `native/wbllama_jni.cpp` + `LlamaNative` | Puente JNI con llama.cpp (commit fijado en `build_native.sh`). Texto en UTF-8 como `byte[]`; plantilla de chat del propio GGUF; muestreo top-k → penalización → top-p → min-p → temperatura (greedy si temperatura 0). Solo CPU (`n_gpu_layers = 0`). |
+| `LocalModel` / `LazyLocalModel` | Carga el GGUF bajo demanda, streaming con decodificador UTF-8 incremental, secuencias de parada, cancelación. Un solo hilo de generación a la vez. |
+| `Providers` | Catálogo de 12 proveedores con plan gratuito y API compatible con OpenAI, con sus modelos ordenados por capacidad (semilla tomada de FreeLLMAPI, MIT © Tashfeen Ahmed). |
+| `OpenAiClient` | `/chat/completions` con y sin SSE (`stream_options.include_usage`) y `/models`. |
+| `Router` | Reescritura en Kotlin de la lógica de FreeLLMAPI: `auto` recorre la cadena; 401/403 descarta la clave, 429 pausa ese modelo lo que diga `Retry-After` (60 s por defecto), 5xx/red 15 s; si un proveedor falla antes de enviar texto se prueba el siguiente (después ya no: el texto enviado no se puede deshacer). El modelo local va al final o al principio (`preferLocal`). |
+| `ApiServer` | HTTP/1.1 mínimo sobre `ServerSocket` (sin dependencias): `/health`, `/v1/models`, `/v1/chat/completions` (JSON o SSE con `[DONE]`), CORS, errores en formato OpenAI, token `Bearer` comparado en tiempo constante. Solo `127.0.0.1` salvo modo red. |
+| `ModelDownloader` / `ModelCatalog` | Descarga reanudable (`Range`, reintentos, redirecciones) a `.part`, comprobación de tamaño y SHA-256 (valores de la API de Hugging Face) y de la cabecera `GGUF`. |
+| `Summarizer` | Paso opcional del archivado: resumen de 2-4 frases por capítulo como bloque `blockquote` bajo un `h4` «Resumen (IA)». |
+| `AiConfig` | Ajustes; claves de proveedores y token cifrados con AES-256-GCM (clave en el Android Keystore). |
+| `AiService` | Servicio en primer plano: `specialUse` para el servidor (sin límite de tiempo, Android 14+), `dataSync` para descargas. |
+
+Empaquetado nativo: `GGML_BACKEND_DL` + `GGML_CPU_ALL_VARIANTS` generan una biblioteca
+por microarquitectura (7 en arm64, 15 en x86_64) y llama.cpp carga la mejor con
+`ggml_backend_load_all_from_path(nativeLibraryDir)`; por eso el manifiesto lleva
+`extractNativeLibs="true"`. Alineación de 16 KB activada (requisito de Android 15+).
+
+Pruebas (`gradle :core:test`, ver `android/native/README.md`):
+
+| Qué | Resultado |
+|---|---|
+| Motor local con llama.cpp real y un modelo diminuto (plantilla, generación, parada, carga bajo demanda) | OK en el ordenador (x86_64) |
+| Enrutador contra un servidor OpenAI falso: failover, 429 + `Retry-After`, clave inválida, streaming, reserva local, modelo explícito, sin rutas | 6/6 |
+| Servidor API: auth, `/v1/models`, JSON, SSE, reserva local, 400/404 | 2/2 |
+| Descarga: redirección, reanudación tras corte, SHA-256 incorrecto | 5/5 |
+| En un móvil real (rendimiento, memoria, servicio, pantalla) | **pendiente**: no hay emulador ni dispositivo en el entorno de compilación |
 

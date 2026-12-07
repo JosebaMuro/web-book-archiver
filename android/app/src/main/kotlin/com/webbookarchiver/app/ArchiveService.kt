@@ -49,6 +49,7 @@ class ArchiveService : Service() {
 
     @Volatile private var crawler: Crawler? = null
     @Volatile private var worker: Thread? = null
+    @Volatile private var stopSummaries = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastNotify = 0L
 
@@ -58,6 +59,7 @@ class ArchiveService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 crawler?.cancel()
+                stopSummaries = true
                 ArchiveJob.setStatus("Deteniendo… (se termina la página en curso)")
                 if (worker == null) stopSelf()
             }
@@ -148,7 +150,8 @@ class ArchiveService : Service() {
             } else {
                 WebViewFetcher(this, req.timeoutMs, req.blockAds, req.ignoreHttpsErrors)
             }
-            val pages = fetcher.use { c.crawl(it) }
+            var pages = fetcher.use { c.crawl(it) }
+            if (req.aiSummary && pages.isNotEmpty() && !c.interrupted) pages = summarize(pages)
 
             if (pages.isEmpty()) {
                 finalStatus = "No se ha obtenido ninguna página con contenido."
@@ -194,6 +197,32 @@ class ArchiveService : Service() {
         worker = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    /** Resume cada capítulo con el enrutador de IA; si falla, el capítulo queda como estaba. */
+    private fun summarize(pages: List<com.webbookarchiver.core.Page>): List<com.webbookarchiver.core.Page> {
+        stopSummaries = false
+        val ai = AiEngine.init(this)
+        val s = com.webbookarchiver.core.llm.Summarizer(ai.router, ai.config.summaryModel)
+        ArchiveJob.log("[i] Resumiendo ${pages.size} capítulos con IA…")
+        var ok = 0
+        var failures = 0
+        val out = pages.mapIndexed { i, p ->
+            if (stopSummaries || failures >= 3) return@mapIndexed p
+            ArchiveJob.setStatus("Resumiendo con IA ${i + 1}/${pages.size}…")
+            updateProgress("Resumiendo con IA ${i + 1}/${pages.size}", i + 1, pages.size)
+            try {
+                val text = s.summarize(p)
+                if (text != null) { ok++; s.withSummary(p, text) } else p
+            } catch (e: Exception) {
+                failures++
+                ArchiveJob.log("[!] Sin resumen para \"${p.title}\": ${e.message?.lineSequence()?.firstOrNull()}")
+                if (failures == 3) ArchiveJob.log("[!] Demasiados errores de la IA: se dejan de resumir los capítulos restantes.")
+                p
+            }
+        }
+        ArchiveJob.log("[OK] Resúmenes añadidos: $ok de ${pages.size}")
+        return out
     }
 
     private fun notifyDone(text: String, ok: Boolean) {

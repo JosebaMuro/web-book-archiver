@@ -244,12 +244,14 @@ web-book-archiver https://ejemplo.com --browser-path "C:\Program Files\Google\Ch
 
 ## 7. Android (app nativa)
 
-Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.1.0-android.apk`
+Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.2.0-android.apk`
 (carpeta `paquetes/`). Hace lo mismo que la versión de escritorio, con una pantalla
-táctil en lugar de la línea de comandos.
+táctil en lugar de la línea de comandos. Desde la 1.2.0 incluye además **inteligencia
+artificial propia** (ver 7.6).
 
 **Requisitos:** Android 8.0 o superior y el «WebView del sistema Android» actualizado
-(viene de serie y se actualiza desde Google Play). Pesa unos 210 KB.
+(viene de serie y se actualiza desde Google Play). El APK pesa unos 17 MB (el motor de
+IA va dentro; los modelos se descargan aparte, solo si se usan).
 
 ### 7.1 Instalar
 
@@ -293,6 +295,7 @@ Opciones de la lista:
 | Reanudar el rastreo anterior de esta web | lo contrario de `--no-resume` |
 | Ignorar errores de certificado HTTPS | `--ignore-https-errors` |
 | Guardar una copia en Descargas | (solo Android 10+) copia los libros a `Descargas/WebBookArchiver` |
+| Añadir un resumen con IA a cada capítulo | pone al principio de cada capítulo un resumen de 2-4 frases (necesita la IA configurada, ver 7.6) |
 
 ### 7.3 Dónde quedan los libros
 
@@ -326,3 +329,65 @@ Lithium…). El PDF lo abre cualquier visor de PDF.
 
 También sigue siendo posible generar el libro en el ordenador y copiar el EPUB al
 móvil.
+
+### 7.6 Inteligencia artificial (modelo local y API tipo FreeLLMAPI)
+
+Menú **⋮ › Inteligencia artificial**. La app puede funcionar de forma **autónoma**: el
+modelo de lenguaje se ejecuta en el propio móvil, sin Internet ni cuentas. Además
+ofrece ese modelo (y, si quieres, modelos gratuitos en la nube) como una **API
+compatible con OpenAI** que pueden usar otras apps del móvil o de tu red.
+
+**1. Descargar un modelo local.** En «Modelo local» pulsa **Descargar** en uno de la lista
+(se descarga de Hugging Face, una sola vez; la descarga sigue con la pantalla apagada y
+si se corta continúa donde se quedó; al terminar se comprueba que el archivo está íntegro):
+
+| Modelo | Tamaño | RAM recomendada | Comentario |
+|---|---|---|---|
+| Qwen2.5 0.5B | 398 MB | 2 GB | el más rápido, respuestas sencillas |
+| **Qwen2.5 1.5B** | 986 MB | 3 GB | **recomendado**, buen español |
+| Llama 3.2 1B | 808 MB | 3 GB | |
+| Gemma 3 1B | 806 MB | 3 GB | |
+| Llama 3.2 3B | 2,0 GB | 6 GB | mejor calidad, lento |
+
+También puedes **Importar archivo .gguf** (cualquier modelo GGUF que tengas en el móvil)
+o **Descargar desde URL**. En **Ajustes** se elige el contexto (memoria de la
+conversación: más contexto = más RAM) y los hilos de CPU. El primer mensaje tarda unos
+segundos más porque se carga el modelo en memoria.
+
+**2. Probar.** En «Probar» elige el modelo (`auto`, `local`…), escribe y pulsa **Enviar**.
+Debajo se ve qué modelo respondió y a cuántos tokens por segundo.
+
+**3. Servidor API.** Pulsa **Activar**. Queda una notificación fija mientras está activo
+(Android lo exige para que siga funcionando en segundo plano). Datos para otras apps:
+
+- URL base: `http://127.0.0.1:3001/v1` (botón **Copiar URL**)
+- Clave (API key): el token `freellmapi-…` (botón **Copiar token**; **Nuevo token** lo cambia)
+- Modelo: `auto` (el mejor disponible, con reserva automática), `local`, o
+  `proveedor/modelo` (por ejemplo `groq/llama-3.3-70b-versatile`)
+- Rutas: `GET /v1/models`, `POST /v1/chat/completions` (con y sin `stream`), `GET /health`
+
+Funciona con cualquier app o librería que permita cambiar la URL de OpenAI (por ejemplo
+clientes de chat como ChatBox, o `openai` en Python dentro de Termux). Con la casilla
+**Accesible desde otros dispositivos de mi red** se puede usar desde el ordenador
+(`http://IP-del-móvil:3001/v1`); actívala solo en redes de confianza.
+
+**4. Proveedores gratuitos (opcional).** Si añades claves gratuitas (Google AI Studio,
+Groq, Cerebras, OpenRouter, Mistral, GitHub Models, SambaNova, NVIDIA, Cohere, Hugging
+Face, Z.ai, Moonshot), `auto` usa el mejor modelo disponible y, si uno agota su cuota o
+falla, **salta solo al siguiente** (igual que FreeLLMAPI). El modelo local queda como
+reserva final, o como primera opción si marcas «Usar primero el modelo local» en
+Ajustes. Cada proveedor tiene un botón **Conseguir clave** (abre su web) y **Probar**.
+También puedes añadir cualquier **servicio propio compatible con OpenAI** (Ollama o
+LM Studio en tu ordenador, por ejemplo). Las claves se guardan cifradas en el móvil.
+
+**Privacidad:** con el modelo local, nada sale del móvil. Con un proveedor en la nube, el
+texto se envía a ese proveedor según sus condiciones (los planes gratuitos pueden usarlo
+para entrenar).
+
+| Síntoma | Solución |
+|---|---|
+| La app se cierra al cargar el modelo | El modelo no cabe en la RAM: usa uno más pequeño o baja el contexto a 2048. |
+| Muy lento (< 2 tokens/s) | Normal en móviles antiguos con modelos de 1,5B o más: prueba Qwen2.5 0.5B. |
+| «No hay modelos disponibles» | Descarga un modelo local o añade la clave de algún proveedor. |
+| Otra app no conecta con la API | Comprueba que la API está activa, la URL termina en `/v1` y la clave es el token actual. |
+| «No se pudo abrir el puerto» | Otra app usa el 3001: cambia el puerto. |

@@ -3,6 +3,17 @@
 -keep class com.webbookarchiver.app.MainActivity { <init>(); }
 -keep class com.webbookarchiver.app.ArchiveService { <init>(); }
 -keep class com.webbookarchiver.app.ArchiveFileProvider { <init>(); }
+-keep class com.webbookarchiver.app.AiActivity { <init>(); }
+-keep class com.webbookarchiver.app.AiService { <init>(); }
+# JNI (native/wbllama_jni.cpp): los nombres de la clase, de sus métodos nativos
+# y de los métodos de retrollamada se buscan por nombre desde C++.
+-keep class com.webbookarchiver.core.llm.LlamaNative { *; }
+-keep interface com.webbookarchiver.core.llm.NativeGenerationCallback { *; }
+-keepclassmembers class * implements com.webbookarchiver.core.llm.NativeGenerationCallback {
+    boolean onPiece(byte[]);
+    void onPromptTokens(int);
+}
+-keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
 # Accede a constructores visibles solo dentro del paquete android.print.
 -keep class android.print.** { *; }
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod

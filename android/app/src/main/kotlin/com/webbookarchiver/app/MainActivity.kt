@@ -51,6 +51,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
     private lateinit var resumeCheck: CheckBox
     private lateinit var httpsCheck: CheckBox
     private lateinit var downloadsCheck: CheckBox
+    private lateinit var aiCheck: CheckBox
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
     private lateinit var progressBar: ProgressBar
@@ -156,6 +157,8 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             isEnabled = Build.VERSION.SDK_INT >= 29
         }
 
+        aiCheck = check("Añadir un resumen con IA a cada capítulo (más lento)", false)
+
         startButton = Button(this).apply { text = "Archivar"; setOnClickListener { startJob() } }
         stopButton = Button(this).apply { text = "Detener"; setOnClickListener { ArchiveService.stop(this@MainActivity) } }
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 30 }
@@ -183,7 +186,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         root.addView(label("Formatos"))
         root.addView(row(epubCheck, pdfCheck))
         root.addView(label("Opciones"))
-        listOf(subdomainsCheck, avCheck, robotsCheck, adsCheck, resumeCheck, httpsCheck, downloadsCheck).forEach { root.addView(it) }
+        listOf(subdomainsCheck, avCheck, robotsCheck, adsCheck, resumeCheck, httpsCheck, downloadsCheck, aiCheck).forEach { root.addView(it) }
         root.addView(row(startButton, stopButton).apply { setPadding(0, dp(12), 0, 0) })
         root.addView(progressBar)
         root.addView(statusText)
@@ -216,6 +219,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         resumeCheck.isChecked = p.getBoolean("resume", true)
         httpsCheck.isChecked = p.getBoolean("https", false)
         if (downloadsCheck.isEnabled) downloadsCheck.isChecked = p.getBoolean("downloads", true)
+        aiCheck.isChecked = p.getBoolean("ia", false)
     }
 
     private fun savePrefs() {
@@ -235,6 +239,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             .putBoolean("resume", resumeCheck.isChecked)
             .putBoolean("https", httpsCheck.isChecked)
             .putBoolean("downloads", downloadsCheck.isChecked)
+            .putBoolean("ia", aiCheck.isChecked)
             .apply()
     }
 
@@ -268,6 +273,18 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             urlInput.error = "La dirección no es válida"
             return
         }
+        if (aiCheck.isChecked) {
+            val ai = AiEngine.init(this)
+            if (ai.activeModel() == null && ai.config.credentials().none { it.enabled && it.apiKey.isNotBlank() }) {
+                AlertDialog.Builder(this)
+                    .setTitle("Resumen con IA")
+                    .setMessage("Para resumir hace falta un modelo local descargado o la clave de algún proveedor. ¿Abrir la pantalla de IA?")
+                    .setPositiveButton("Abrir") { _, _ -> startActivity(Intent(this, AiActivity::class.java)) }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+                return
+            }
+        }
         savePrefs()
         logText.text = ""
         ArchiveService.start(this, JobRequest(
@@ -279,6 +296,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             blockAds = adsCheck.isChecked,
             ignoreHttpsErrors = httpsCheck.isChecked,
             copyToDownloads = downloadsCheck.isChecked,
+            aiSummary = aiCheck.isChecked,
         ))
         startButton.isEnabled = false
         statusText.text = "Iniciando…"
@@ -400,13 +418,15 @@ class MainActivity : Activity(), ArchiveJob.Listener {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, 1, 0, "Mis libros")
-        menu.add(0, 2, 1, "Acerca de")
+        menu.add(0, 3, 1, "Inteligencia artificial")
+        menu.add(0, 2, 2, "Acerca de")
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             1 -> showLibrary()
+            3 -> startActivity(Intent(this, AiActivity::class.java))
             2 -> AlertDialog.Builder(this)
                 .setTitle("Web Book Archiver ${Version.NAME}")
                 .setMessage("Archiva un sitio web completo como libro EPUB y PDF para leerlo sin conexión.\n\n" +

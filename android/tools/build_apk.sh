@@ -67,6 +67,22 @@ fi
 echo "==> 4/6 Empaquetado"
 cp "$OUT/base.apk" "$OUT/unaligned.apk"
 (cd "$OUT/dex" && zip -q -X "$OUT/unaligned.apk" classes*.dex)
+# Motor local de IA (llama.cpp): bibliotecas nativas de tools/build_native.sh.
+# Van comprimidas (extractNativeLibs="true": Android las extrae al instalar y
+# llama.cpp elige en ese directorio la variante de CPU adecuada al móvil).
+JNI="${WBA_JNI_LIBS:-$HERE/build/jniLibs}"
+if compgen -G "$JNI/*/libwbllama.so" >/dev/null; then
+  rm -rf "$OUT/native" && mkdir -p "$OUT/native/lib"
+  for abi_dir in "$JNI"/*/; do
+    abi="$(basename "$abi_dir")"
+    mkdir -p "$OUT/native/lib/$abi" && cp "$abi_dir"*.so "$OUT/native/lib/$abi/"
+  done
+  (cd "$OUT/native" && zip -q -X -r "$OUT/unaligned.apk" lib)
+  echo "    Bibliotecas nativas: $(cd "$OUT/native/lib" && echo *)"
+elif [[ "${WBA_REQUIRE_NATIVE:-1}" == "1" ]]; then
+  echo "Faltan las bibliotecas nativas en $JNI: ejecuta tools/build_native.sh (o WBA_REQUIRE_NATIVE=0)" >&2
+  exit 1
+fi
 "$BT/zipalign" -f -p 4 "$OUT/unaligned.apk" "$OUT/aligned.apk"
 
 echo "==> 5/6 Firma (apksigner, esquemas v1+v2+v3)"

@@ -32,3 +32,12 @@ tasks.test {
 tasks.test {
     systemProperty("wba.fixtures", rootProject.file("../tests/fixtures/site").absolutePath)
 }
+
+// Pruebas del motor local (llama.cpp): solo se ejecutan si se indican la biblioteca
+// nativa compilada para el ordenador y un modelo GGUF (ver native/README.md).
+tasks.test {
+    listOf("wba.llama.lib", "wba.llama.model").forEach { key ->
+        (providers.gradleProperty(key).orNull ?: System.getenv(key.uppercase().replace('.', '_')))
+            ?.let { systemProperty(key, it) }
+    }
+}

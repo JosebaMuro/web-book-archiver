@@ -16,6 +16,8 @@ data class JobRequest(
     val blockAds: Boolean,
     val ignoreHttpsErrors: Boolean,
     val copyToDownloads: Boolean,
+    /** Añadir un resumen con IA al principio de cada capítulo. */
+    val aiSummary: Boolean = false,
     val timeoutMs: Int = 25000,
 )
 
