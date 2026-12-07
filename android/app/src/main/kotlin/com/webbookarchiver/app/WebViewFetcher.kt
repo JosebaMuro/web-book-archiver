@@ -13,7 +13,6 @@ import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.webbookarchiver.core.AdCleaner
@@ -43,6 +42,8 @@ class WebViewFetcher(
     private val timeoutMs: Int = 25000,
     private val blockAds: Boolean = true,
     private val ignoreHttpsErrors: Boolean = false,
+    private val options: BrowserOptions = BrowserOptions(),
+    private val log: (String) -> Unit = {},
 ) : Fetcher {
 
     override val name = "browser"
@@ -56,12 +57,14 @@ class WebViewFetcher(
     @Volatile private var mainStatus: Int? = null
     @Volatile private var mainError: String? = null
     @Volatile private var nonHtmlType: String? = null
+    @Volatile private var retryAfter: Int? = null
     private val lastRequestAt = AtomicLong(0)
     private val sniffed = Collections.synchronizedList(mutableListOf<String>())
 
     /** Descargas de medios y robots.txt: HTTP directo con las cookies y el agente del WebView. */
     private val http by lazy {
         object : StaticFetcher(timeoutMs, ignoreHttpsErrors, userAgent) {
+            override val acceptLanguage = BrowserProfile.acceptLanguage()
             override fun extraHeaders(url: String): Map<String, String> {
                 val cookie = try { CookieManager.getInstance().getCookie(url) } catch (_: Exception) { null }
                 return if (cookie.isNullOrEmpty()) emptyMap() else mapOf("Cookie" to cookie)
@@ -72,20 +75,6 @@ class WebViewFetcher(
     companion object {
         private val MEDIA_EXTS = listOf(".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac",
             ".mp4", ".webm", ".m4v", ".mov", ".ogv")
-        private const val SCROLL_JS = """
-(function () {
-  window.__wbaScrollDone = false;
-  if (!document.body) { window.__wbaScrollDone = true; return; }
-  var step = Math.max(350, Math.floor((window.innerHeight || 900) * 0.85));
-  var maxScroll = Math.min(document.body.scrollHeight, 15000);
-  var y = 0;
-  function next() {
-    if (y >= maxScroll) { window.scrollTo(0, 0); setTimeout(function () { window.__wbaScrollDone = true; }, 350); return; }
-    window.scrollTo(0, y); y += step; setTimeout(next, 110);
-  }
-  next();
-})();
-"""
     }
 
     private fun <T> onMain(block: () -> T): T {
@@ -105,24 +94,9 @@ class WebViewFetcher(
         webView?.let { return it }
         return onMain {
             val wv = WebView(context)
-            wv.settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                loadsImagesAutomatically = true
-                mediaPlaybackRequiresUserGesture = true
-                cacheMode = WebSettings.LOAD_DEFAULT
-                allowFileAccess = false
-                allowContentAccess = false
-                setSupportMultipleWindows(false)
-                javaScriptCanOpenWindowsAutomatically = false
-                // Vista de escritorio ancha: más contenido en el HTML y menos menús móviles.
-                useWideViewPort = true
-                loadWithOverviewMode = true
-            }
-            userAgent = wv.settings.userAgentString + " WebBookArchiver/1.1"
-            wv.settings.userAgentString = userAgent
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(wv, false)
+            userAgent = BrowserProfile.configure(context, wv, options)
+            wv.settings.setSupportMultipleWindows(false)
+            wv.settings.javaScriptCanOpenWindowsAutomatically = false
             wv.webViewClient = Client()
             wv.setDownloadListener { _, _, _, mimetype, _ ->
                 nonHtmlType = mimetype ?: "desconocido"
@@ -161,6 +135,7 @@ class WebViewFetcher(
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            pageFinished = false
             lastRequestAt.set(SystemClock.uptimeMillis())
         }
 
@@ -169,7 +144,11 @@ class WebViewFetcher(
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-            if (request.isForMainFrame) mainStatus = errorResponse.statusCode
+            if (request.isForMainFrame) {
+                mainStatus = errorResponse.statusCode
+                retryAfter = com.webbookarchiver.core.RenderResult.parseRetryAfter(
+                    errorResponse.responseHeaders?.entries?.firstOrNull { it.key.equals("Retry-After", true) }?.value)
+            }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -210,50 +189,90 @@ class WebViewFetcher(
         return try { JSONArray("[$raw]").getString(0) } catch (_: Exception) { null }
     }
 
+    private fun waitUntil(maxMs: Long, cond: () -> Boolean): Boolean {
+        val t0 = SystemClock.uptimeMillis()
+        while (SystemClock.uptimeMillis() - t0 < maxMs) {
+            if (cond()) return true
+            Thread.sleep(150)
+        }
+        return cond()
+    }
+
+    /** "networkidle": [quietMs] sin peticiones nuevas, como mucho [maxMs]. */
+    private fun waitNetworkIdle(quietMs: Long = 1000, maxMs: Long = 7000) {
+        waitUntil(maxMs) { SystemClock.uptimeMillis() - lastRequestAt.get() >= quietMs }
+    }
+
+    private fun title(): String = decodeJsString(evaluate(PageScripts.TITLE, 3000)) ?: ""
+
     override fun render(url: String): RenderResult {
         val wv = ensureWebView()
         pageFinished = false
         mainStatus = null
         mainError = null
         nonHtmlType = null
+        retryAfter = null
         sniffed.clear()
         lastRequestAt.set(SystemClock.uptimeMillis())
         onMain {
             wv.stopLoading()
-            wv.loadUrl(url)
+            wv.loadUrl(url, mapOf("Accept-Language" to BrowserProfile.acceptLanguage()))
         }
 
         // 1) Espera al evento de carga (equivale a "domcontentloaded" con tiempo límite).
-        val start = SystemClock.uptimeMillis()
-        while (!pageFinished) {
-            if (SystemClock.uptimeMillis() - start > timeoutMs) {
-                onMain { wv.stopLoading() }
-                return RenderResult(null, url, error = "tiempo de espera agotado (${timeoutMs / 1000} s)")
-            }
-            Thread.sleep(100)
+        if (!waitUntil(timeoutMs.toLong()) { pageFinished }) {
+            onMain { wv.stopLoading() }
+            return RenderResult(null, url, error = "tiempo de espera agotado (${timeoutMs / 1000} s)")
         }
         nonHtmlType?.let { return RenderResult(null, url, error = "contenido no HTML ($it)") }
         mainError?.let { return RenderResult(null, url, status = mainStatus, error = it) }
-        mainStatus?.let { if (it >= 400) return RenderResult(null, onMain { wv.url } ?: url, status = it, error = "HTTP $it") }
 
-        // 2) "networkidle": 1 s sin peticiones nuevas, como mucho 7 s.
-        val idleStart = SystemClock.uptimeMillis()
-        while (SystemClock.uptimeMillis() - idleStart < 7000 &&
-            SystemClock.uptimeMillis() - lastRequestAt.get() < 1000
-        ) Thread.sleep(150)
-
-        // 3) Scroll para activar imágenes perezosas (no es crítico si falla).
-        try {
-            evaluate(SCROLL_JS)
-            val scrollStart = SystemClock.uptimeMillis()
-            while (SystemClock.uptimeMillis() - scrollStart < 8000) {
-                if (evaluate("window.__wbaScrollDone === true", 2000) == "true") break
-                Thread.sleep(150)
+        // 2) Páginas de comprobación anti-bots que se resuelven solas en un navegador
+        //    (unos segundos de JavaScript): se espera a que redirijan al contenido.
+        if (PageScripts.CHALLENGE_TITLE.containsMatchIn(title())) {
+            log("[i] La web está comprobando el navegador; esperando…")
+            mainStatus = null
+            val passed = waitUntil(30000) { !PageScripts.CHALLENGE_TITLE.containsMatchIn(title()) }
+            if (!passed) {
+                return RenderResult(null, onMain { wv.url } ?: url, status = mainStatus,
+                    error = "la web pide una verificación (captcha). Ábrela en «Navegar e iniciar sesión», " +
+                        "resuélvela tú y vuelve a archivar")
             }
+            waitUntil(timeoutMs.toLong()) { pageFinished }
+        }
+        mainStatus?.let {
+            if (it >= 400) return RenderResult(null, onMain { wv.url } ?: url, status = it, error = "HTTP $it", retryAfterSec = retryAfter)
+        }
+
+        // 3) Red en calma y espera extra opcional para webs lentas.
+        waitNetworkIdle()
+        if (options.extraWaitSec > 0) Thread.sleep(options.extraWaitSec * 1000L)
+
+        // 4) Avisos de cookies y capas que tapan el contenido.
+        if (options.dismissOverlays) {
+            try {
+                evaluate(PageScripts.DISMISS_OVERLAYS, 4000)
+                Thread.sleep(700)
+                evaluate(PageScripts.DISMISS_OVERLAYS, 4000) // segundo nivel (p. ej. «Guardar preferencias»)
+            } catch (_: Exception) {
+            }
+        }
+
+        // 5) Scroll para imágenes perezosas, scroll infinito y «Cargar más» (no es crítico si falla).
+        try {
+            val rounds = if (options.expandContent) 8 else 0
+            val maxHeight = if (options.expandContent) 60000 else 15000
+            evaluate(PageScripts.scroll(rounds, maxHeight))
+            waitUntil(if (options.expandContent) 45000L else 8000L) {
+                evaluate("window.__wbaScrollDone === true", 2000) == "true"
+            }
+            if (options.expandContent) waitNetworkIdle(800, 5000)
+            if (options.dismissOverlays) evaluate(PageScripts.DISMISS_OVERLAYS, 4000)
         } catch (_: Exception) {
         }
 
-        val html = decodeJsString(evaluate("document.documentElement ? document.documentElement.outerHTML : ''", 20000))
+        // 6) Shadow DOM, iframes del mismo origen e imágenes perezosas; después, el HTML.
+        val html = decodeJsString(evaluate(PageScripts.SERIALIZE, 20000))
         val finalUrl = onMain { wv.url } ?: url
         if (html.isNullOrEmpty()) return RenderResult(null, finalUrl, status = mainStatus, error = "no se pudo leer el HTML")
         return RenderResult("<!DOCTYPE html>$html", finalUrl, sniffedMedia = sniffed.toList(), status = mainStatus ?: 200)

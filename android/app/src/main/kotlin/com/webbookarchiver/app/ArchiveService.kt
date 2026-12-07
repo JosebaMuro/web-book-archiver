@@ -146,9 +146,17 @@ class ArchiveService : Service() {
             })
             crawler = c
             val fetcher: Fetcher = if (req.engine == "static") {
-                StaticFetcher(req.timeoutMs, req.ignoreHttpsErrors)
+                // Mismo agente y mismas cookies que el navegador: las sesiones iniciadas valen también aquí.
+                val ua = BrowserProfile.userAgent(this, req.browser)
+                object : StaticFetcher(req.timeoutMs, req.ignoreHttpsErrors, ua) {
+                    override val acceptLanguage = BrowserProfile.acceptLanguage()
+                    override fun extraHeaders(url: String): Map<String, String> {
+                        val cookie = try { android.webkit.CookieManager.getInstance().getCookie(url) } catch (_: Exception) { null }
+                        return if (cookie.isNullOrEmpty()) emptyMap() else mapOf("Cookie" to cookie)
+                    }
+                }
             } else {
-                WebViewFetcher(this, req.timeoutMs, req.blockAds, req.ignoreHttpsErrors)
+                WebViewFetcher(this, req.timeoutMs, req.blockAds, req.ignoreHttpsErrors, req.browser, log)
             }
             var pages = fetcher.use { c.crawl(it) }
             if (req.aiSummary && pages.isNotEmpty() && !c.interrupted) pages = summarize(pages)

@@ -244,10 +244,11 @@ web-book-archiver https://ejemplo.com --browser-path "C:\Program Files\Google\Ch
 
 ## 7. Android (app nativa)
 
-Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.2.0-android.apk`
+Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.3.0-android.apk`
 (carpeta `paquetes/`). Hace lo mismo que la versión de escritorio, con una pantalla
 táctil en lugar de la línea de comandos. Desde la 1.2.0 incluye además **inteligencia
-artificial propia** (ver 7.6).
+artificial propia** (ver 7.6) y desde la 1.3.0 un **navegador integrado mejorado** con
+inicio de sesión en tus cuentas (ver 7.7).
 
 **Requisitos:** Android 8.0 o superior y el «WebView del sistema Android» actualizado
 (viene de serie y se actualiza desde Google Play). El APK pesa unos 17 MB (el motor de
@@ -391,3 +392,34 @@ para entrenar).
 | «No hay modelos disponibles» | Descarga un modelo local o añade la clave de algún proveedor. |
 | Otra app no conecta con la API | Comprueba que la API está activa, la URL termina en `/v1` y la clave es el token actual. |
 | «No se pudo abrir el puerto» | Otra app usa el 3001: cambia el puerto. |
+
+### 7.7 Navegador integrado: webs difíciles y webs con cuenta (1.3.0)
+
+Sección **Navegador** de la pantalla principal:
+
+| Opción | Para qué sirve |
+|---|---|
+| **Navegar e iniciar sesión…** | Abre un navegador visible con la dirección escrita. Inicia sesión en tu cuenta (suscripción, foro, intranet, curso…), acepta lo que pida o resuelve tú un captcha. Pulsa **Archivar esta** y vuelve con la dirección puesta: el archivado usa esa misma sesión (mismas cookies y mismo agente de usuario). La sesión se guarda aunque cierres la app. |
+| Identificarse como | **Móvil** (por defecto), **Escritorio** (muchas webs dan más contenido o menos menús en la versión de ordenador) o **Personalizado** (escribe el User-Agent completo). Si inicias sesión, no lo cambies después: algunas webs atan la sesión al navegador. |
+| Cerrar avisos de cookies… | Pulsa «Rechazar» (o «Aceptar» si no hay otra opción) en los avisos de cookies, quita las capas que tapan la página y devuelve el scroll bloqueado. |
+| Desplegar contenido | Abre los bloques plegables, pulsa «Ver más / Cargar más» y sigue el scroll infinito (hasta 8 rondas). Más lento; desmárcalo en webs enormes. |
+| Permitir cookies de terceros | Algunos inicios de sesión (con Google, Microsoft, etc. dentro de otra web) no funcionan sin ellas. |
+| Espera extra (s) | Segundos adicionales tras cargar cada página, para webs que tardan en pintar el contenido. |
+| Reintentos | Veces que se repite una página ante errores pasajeros (429 «demasiadas peticiones», 503, tiempo agotado), esperando cada vez más y respetando lo que pida el servidor. |
+
+Además, el navegador ahora:
+
+- espera unos segundos en las páginas de «Comprobando tu navegador…» que se resuelven
+  solas; si la web pide un captcha, el registro lo indica y basta con abrirla en
+  **Navegar e iniciar sesión**, resolverlo y volver a archivar;
+- incluye el texto de los **iframes de la misma web** y de los **componentes web**
+  (Shadow DOM) y recupera imágenes perezosas que solo tenían `data-src`;
+- el motor **Estático** también usa las cookies de la sesión iniciada.
+
+Menú **⋮ › Cerrar todas las sesiones web** borra cookies y datos del navegador integrado.
+
+**Límites:** la app no salta muros de pago ni protecciones de contenido. Lo que esté
+detrás de una suscripción solo se archiva si inicias sesión con **tu** cuenta, y el
+contenido con DRM (vídeo protegido, libros cifrados) no se puede guardar. Algunos
+proveedores (p. ej. Google) no permiten iniciar sesión dentro de apps; en ese caso usa
+el inicio de sesión con correo y contraseña de la propia web si lo ofrece.

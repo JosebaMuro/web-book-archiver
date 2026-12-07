@@ -52,6 +52,13 @@ class MainActivity : Activity(), ArchiveJob.Listener {
     private lateinit var httpsCheck: CheckBox
     private lateinit var downloadsCheck: CheckBox
     private lateinit var aiCheck: CheckBox
+    private lateinit var uaSpinner: Spinner
+    private lateinit var uaCustomInput: EditText
+    private lateinit var overlaysCheck: CheckBox
+    private lateinit var expandCheck: CheckBox
+    private lateinit var thirdPartyCheck: CheckBox
+    private lateinit var extraWaitInput: EditText
+    private lateinit var retriesInput: EditText
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
     private lateinit var progressBar: ProgressBar
@@ -65,6 +72,8 @@ class MainActivity : Activity(), ArchiveJob.Listener {
     companion object {
         private const val REQ_SAVE = 10
         private const val REQ_NOTIF = 11
+        private const val REQ_BROWSER = 12
+        private val UA_MODES = listOf("mobile", "desktop", "custom")
         private const val PREFS = "ajustes"
         private val URL_RE = Regex("https?://\\S+")
     }
@@ -159,6 +168,27 @@ class MainActivity : Activity(), ArchiveJob.Listener {
 
         aiCheck = check("Añadir un resumen con IA a cada capítulo (más lento)", false)
 
+        uaCustomInput = input("Agente de usuario (User-Agent) completo", InputType.TYPE_CLASS_TEXT).apply { visibility = View.GONE }
+        uaSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                listOf("Móvil (Chrome para Android)", "Escritorio (Chrome para Windows)", "Personalizado"))
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    uaCustomInput.visibility = if (pos == 2) View.VISIBLE else View.GONE
+                }
+                override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+            }
+        }
+        overlaysCheck = check("Cerrar avisos de cookies y ventanas que tapan el contenido", true)
+        expandCheck = check("Desplegar contenido: «Ver más», «Cargar más» y scroll infinito", true)
+        thirdPartyCheck = check("Permitir cookies de terceros (algunos inicios de sesión las necesitan)", true)
+        extraWaitInput = input("0", InputType.TYPE_CLASS_NUMBER)
+        retriesInput = input("2", InputType.TYPE_CLASS_NUMBER)
+        val loginButton = Button(this).apply {
+            text = "Navegar e iniciar sesión…"
+            setOnClickListener { openBrowser() }
+        }
+
         startButton = Button(this).apply { text = "Archivar"; setOnClickListener { startJob() } }
         stopButton = Button(this).apply { text = "Detener"; setOnClickListener { ArchiveService.stop(this@MainActivity) } }
         progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 30 }
@@ -183,6 +213,17 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         root.addView(row(column(label("Prefijo de ruta"), prefixInput), column(label("Pausa (s)"), delayInput)))
         root.addView(label("Motor"))
         root.addView(engineSpinner)
+        root.addView(label("Navegador", bold = true))
+        root.addView(TextView(this).apply {
+            text = "Para webs con cuenta (suscripciones, foros, intranets): inicia sesión en el navegador integrado y el archivado usará esa sesión."
+            textSize = 12f
+        })
+        root.addView(loginButton)
+        root.addView(label("Identificarse como"))
+        root.addView(uaSpinner)
+        root.addView(uaCustomInput)
+        listOf(overlaysCheck, expandCheck, thirdPartyCheck).forEach { root.addView(it) }
+        root.addView(row(column(label("Espera extra (s)"), extraWaitInput), column(label("Reintentos"), retriesInput)))
         root.addView(label("Formatos"))
         root.addView(row(epubCheck, pdfCheck))
         root.addView(label("Opciones"))
@@ -220,6 +261,34 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         httpsCheck.isChecked = p.getBoolean("https", false)
         if (downloadsCheck.isEnabled) downloadsCheck.isChecked = p.getBoolean("downloads", true)
         aiCheck.isChecked = p.getBoolean("ia", false)
+        val b = BrowserProfile.load(this)
+        uaSpinner.setSelection(UA_MODES.indexOf(b.uaMode).coerceAtLeast(0))
+        uaCustomInput.setText(b.customUa)
+        uaCustomInput.visibility = if (b.uaMode == "custom") View.VISIBLE else View.GONE
+        overlaysCheck.isChecked = b.dismissOverlays
+        expandCheck.isChecked = b.expandContent
+        thirdPartyCheck.isChecked = b.thirdPartyCookies
+        extraWaitInput.setText(b.extraWaitSec.toString())
+        retriesInput.setText(b.retries.toString())
+    }
+
+    private fun browserOptions() = BrowserOptions(
+        uaMode = UA_MODES[uaSpinner.selectedItemPosition.coerceIn(0, UA_MODES.size - 1)],
+        customUa = uaCustomInput.text.toString().trim(),
+        dismissOverlays = overlaysCheck.isChecked,
+        expandContent = expandCheck.isChecked,
+        thirdPartyCookies = thirdPartyCheck.isChecked,
+        extraWaitSec = extraWaitInput.text.toString().toIntOrNull()?.coerceIn(0, 60) ?: 0,
+        retries = retriesInput.text.toString().toIntOrNull()?.coerceIn(0, 10) ?: 2,
+    )
+
+    /** Abre el navegador visible (misma sesión que el rastreo) en la dirección escrita. */
+    private fun openBrowser() {
+        savePrefs()
+        val url = urlInput.text.toString().trim()
+        val i = Intent(this, BrowserActivity::class.java)
+        if (url.isNotEmpty()) i.putExtra(BrowserActivity.EXTRA_URL, url)
+        startActivityForResult(i, REQ_BROWSER)
     }
 
     private fun savePrefs() {
@@ -241,6 +310,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             .putBoolean("downloads", downloadsCheck.isChecked)
             .putBoolean("ia", aiCheck.isChecked)
             .apply()
+        BrowserProfile.save(this, browserOptions())
     }
 
     // ---------------------------------------------------------------- acciones
@@ -265,6 +335,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             downloadAudioVideo = avCheck.isChecked,
             resume = resumeCheck.isChecked,
             respectRobots = robotsCheck.isChecked,
+            retries = retriesInput.text.toString().toIntOrNull()?.coerceIn(0, 10) ?: 2,
         )
         try {
             val u = com.webbookarchiver.core.Urls.parse(com.webbookarchiver.core.Urls.ensureScheme(url))
@@ -297,6 +368,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             ignoreHttpsErrors = httpsCheck.isChecked,
             copyToDownloads = downloadsCheck.isChecked,
             aiSummary = aiCheck.isChecked,
+            browser = browserOptions(),
         ))
         startButton.isEnabled = false
         statusText.text = "Iniciando…"
@@ -337,6 +409,14 @@ class MainActivity : Activity(), ArchiveJob.Listener {
     @Deprecated("API de Activity; suficiente para un único selector de documentos")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_BROWSER) {
+            val url = data?.getStringExtra(BrowserActivity.RESULT_URL)
+            if (resultCode == RESULT_OK && url != null) {
+                urlInput.setText(url)
+                Toast.makeText(this, "Dirección copiada. Pulsa «Archivar» para usar tu sesión.", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         val src = pendingSave
         if (requestCode != REQ_SAVE || resultCode != RESULT_OK || src == null) return
         val target: Uri = data?.data ?: return
@@ -419,6 +499,8 @@ class MainActivity : Activity(), ArchiveJob.Listener {
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, 1, 0, "Mis libros")
         menu.add(0, 3, 1, "Inteligencia artificial")
+        menu.add(0, 4, 2, "Navegar e iniciar sesión")
+        menu.add(0, 5, 3, "Cerrar todas las sesiones web")
         menu.add(0, 2, 2, "Acerca de")
         return true
     }
@@ -427,6 +509,17 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         when (item.itemId) {
             1 -> showLibrary()
             3 -> startActivity(Intent(this, AiActivity::class.java))
+            4 -> openBrowser()
+            5 -> AlertDialog.Builder(this)
+                .setTitle("¿Cerrar todas las sesiones web?")
+                .setMessage("Se borran las cookies y los datos del navegador integrado.")
+                .setPositiveButton("Borrar") { _, _ ->
+                    BrowserProfile.clearSession(this) {
+                        runOnUiThread { Toast.makeText(this, "Sesiones cerradas", Toast.LENGTH_SHORT).show() }
+                    }
+                }
+                .setNegativeButton("Cancelar", null)
+                .show()
             2 -> AlertDialog.Builder(this)
                 .setTitle("Web Book Archiver ${Version.NAME}")
                 .setMessage("Archiva un sitio web completo como libro EPUB y PDF para leerlo sin conexión.\n\n" +

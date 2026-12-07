@@ -18,6 +18,10 @@ data class CrawlOptions(
     val resume: Boolean = true,
     val respectRobots: Boolean = true,
     val maxMediaMb: Double? = 200.0,
+    /** Reintentos por página ante errores pasajeros (429, 503, tiempo agotado…). */
+    val retries: Int = 2,
+    /** Pausa base entre reintentos; crece con cada intento y respeta Retry-After. */
+    val retryBaseSeconds: Double = 5.0,
 )
 
 /** Progreso que la interfaz muestra mientras se rastrea. */
@@ -225,6 +229,25 @@ class Crawler(
         }
     }
 
+    /**
+     * Descarga una página reintentando los fallos pasajeros (servidor saturado,
+     * límite de peticiones, tiempo agotado). Respeta la cabecera Retry-After.
+     */
+    private fun renderWithRetries(fetcher: Fetcher, url: String): RenderResult {
+        var result = fetcher.render(url)
+        var attempt = 0
+        while (result.isTransient && attempt < maxOf(0, options.retries)) {
+            attempt++
+            val backoff = (maxOf(0.0, options.retryBaseSeconds) * 1000 * attempt).toLong()
+            val wait = minOf(120_000L, maxOf(backoff, (result.retryAfterSec ?: 0) * 1000L))
+            log("[~] ${result.error ?: "HTTP ${result.status}"} en $url; reintento $attempt de ${options.retries} en ${wait / 1000} s")
+            sleepInterruptibly(wait)
+            if (cancelled.get()) throw InterruptedException()
+            result = fetcher.render(url)
+        }
+        return result
+    }
+
     fun crawl(fetcher: Fetcher): List<Page> {
         if (queue.isEmpty() && (startUrl !in visited || pages.isEmpty())) {
             visited.remove(startUrl)
@@ -256,7 +279,7 @@ class Crawler(
                 }
 
                 attempts++
-                val result = fetcher.render(currentUrl)
+                val result = renderWithRetries(fetcher, currentUrl)
                 if (cancelled.get()) throw InterruptedException()
                 if (result.html == null) {
                     log("[!] No se pudo obtener $currentUrl: ${result.error}")

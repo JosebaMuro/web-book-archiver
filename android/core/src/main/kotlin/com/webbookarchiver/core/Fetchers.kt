@@ -27,7 +27,33 @@ data class RenderResult(
     val sniffedMedia: List<String> = emptyList(),
     val status: Int? = null,
     val error: String? = null,
-)
+    /** Segundos que pide esperar el servidor (cabecera Retry-After) en un 429/503. */
+    val retryAfterSec: Int? = null,
+) {
+    /** Fallo pasajero que merece otro intento: saturación, mantenimiento o tiempo agotado. */
+    val isTransient: Boolean
+        get() = html == null && (status in TRANSIENT_STATUS ||
+            (status == null && error != null && TRANSIENT_ERROR.containsMatchIn(error)))
+
+    companion object {
+        val TRANSIENT_STATUS = setOf(408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524)
+        private val TRANSIENT_ERROR = Regex("tiempo|timed? ?out|timeout|reset|refused|unreachable|ERR_", RegexOption.IGNORE_CASE)
+
+        /** Interpreta Retry-After: segundos o fecha HTTP. */
+        fun parseRetryAfter(value: String?): Int? {
+            val v = value?.trim().orEmpty()
+            if (v.isEmpty()) return null
+            v.toIntOrNull()?.let { return it.coerceAtLeast(0) }
+            return try {
+                val fmt = java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US)
+                val ms = fmt.parse(v)!!.time - System.currentTimeMillis()
+                (ms / 1000).toInt().coerceAtLeast(0)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+}
 
 class BytesResult(val body: ByteArray, val contentType: String)
 
@@ -66,6 +92,9 @@ open class StaticFetcher(
     override val name = "static"
     private val timeout = maxOf(timeoutMs, 1000)
 
+    /** Idiomas preferidos que se envían a la web. */
+    open val acceptLanguage: String = "es-ES,es;q=0.9,en;q=0.8"
+
     /** Cabeceras extra (p. ej. cookies del WebView). */
     open fun extraHeaders(url: String): Map<String, String> = emptyMap()
 
@@ -79,7 +108,7 @@ open class StaticFetcher(
             conn.instanceFollowRedirects = false
             conn.setRequestProperty("User-Agent", userAgent)
             conn.setRequestProperty("Accept", accept)
-            conn.setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
+            conn.setRequestProperty("Accept-Language", acceptLanguage)
             conn.setRequestProperty("Accept-Encoding", "gzip, deflate")
             extraHeaders(current).forEach { (k, v) -> conn.setRequestProperty(k, v) }
             if (ignoreHttpsErrors && conn is HttpsURLConnection) trustAll(conn)
@@ -135,7 +164,10 @@ open class StaticFetcher(
             conn = open(url, "text/html,application/xhtml+xml,*/*;q=0.8")
             val status = conn.responseCode
             val finalUrl = conn.url.toString()
-            if (status >= 400) return RenderResult(null, finalUrl, status = status, error = "HTTP $status")
+            if (status >= 400) {
+                return RenderResult(null, finalUrl, status = status, error = "HTTP $status",
+                    retryAfterSec = RenderResult.parseRetryAfter(conn.getHeaderField("Retry-After")))
+            }
             val ct = conn.contentType
             if (!isHtmlContentType(ct)) {
                 return RenderResult(null, finalUrl, status = status, error = "contenido no HTML ($ct)")

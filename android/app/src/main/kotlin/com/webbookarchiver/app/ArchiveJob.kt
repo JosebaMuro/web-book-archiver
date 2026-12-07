@@ -19,6 +19,8 @@ data class JobRequest(
     /** Añadir un resumen con IA al principio de cada capítulo. */
     val aiSummary: Boolean = false,
     val timeoutMs: Int = 25000,
+    /** Agente de usuario, avisos de cookies, contenido desplegable, reintentos… */
+    val browser: BrowserOptions = BrowserOptions(),
 )
 
 /** Fichero generado por un trabajo. */

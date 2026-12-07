@@ -5,6 +5,7 @@
 -keep class com.webbookarchiver.app.ArchiveFileProvider { <init>(); }
 -keep class com.webbookarchiver.app.AiActivity { <init>(); }
 -keep class com.webbookarchiver.app.AiService { <init>(); }
+-keep class com.webbookarchiver.app.BrowserActivity { <init>(); }
 # JNI (native/wbllama_jni.cpp): los nombres de la clase, de sus métodos nativos
 # y de los métodos de retrollamada se buscan por nombre desde C++.
 -keep class com.webbookarchiver.core.llm.LlamaNative { *; }
