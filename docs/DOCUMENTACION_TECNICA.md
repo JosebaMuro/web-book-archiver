@@ -435,6 +435,27 @@ Pruebas (`gradle :core:test`, ver `android/native/README.md`):
 | Servidor API: auth, `/v1/models`, JSON, SSE, reserva local, 400/404 | 2/2 |
 | Descarga: redirección, reanudación tras corte, SHA-256 incorrecto | 5/5 |
 
+**1.5.0 · Limpieza del texto y mejor comprensión (escritorio y Android).**
+
+- `src/text_clean.py` y `core/TextClean.kt` (misma lógica en los dos): quitan caracteres
+  invisibles (guion blando, espacio de ancho cero, BOM, marcas de dirección), convierten
+  espacios duros/finos en espacios normales, juntan espacios repetidos y quitan el espacio
+  antes de `, . ; : ! ? ) » …` y después de `( ¿ ¡ «` (sin tocar `.NET` o `1 .5`).
+- El texto de cada elemento se saca recorriendo el DOM: las etiquetas en línea ya no meten
+  espacios (`<b>hola</b>.` → «hola.»), un `<br>` es un espacio y dos seguidos separan
+  párrafos.
+- Texto suelto en `<div>`/`<section>` (sin `<p>`) se envuelve en párrafos en su sitio
+  (`wrap_loose_text`), salvo que sea casi todo enlaces (menús, migas de pan) o muy corto.
+- `tidy_blocks` / `TextClean.tidy` quita párrafos vacíos o de solo signos, duplicados
+  seguidos, filas y columnas vacías de tablas, títulos colgando al final y líneas en blanco
+  repetidas en el código. Se aplica al extraer y otra vez al encuadernar, así que también
+  arregla libros de rastreos anteriores al regenerarlos.
+- CSS del EPUB y del PDF con márgenes de párrafo, títulos, citas y listas más ajustados.
+- IA (`Summarizer.pageText`): texto con `#` para títulos, `-` para listas, `>` para citas,
+  tablas fila a fila y `[Imagen: alt]`; se salta el «Resumen (IA)» ya insertado y corta en
+  fin de párrafo o de frase. `Reader` trocea por párrafos y antepone a cada fragmento su
+  sección; la búsqueda BM25 usa una raíz aproximada (singular/plural, género).
+
 **1.4.0 · FreeLLMAPI predeterminada para lectura y comprensión.**
 
 - `Routing.kt`: estrategias `auto:smart` (predeterminada), `auto:balanced`, `auto:fast`,

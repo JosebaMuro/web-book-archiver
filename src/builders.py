@@ -9,6 +9,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .text_clean import clean_text, tidy_blocks
+
 # Caracteres no permitidos en XML 1.0 (rompen el XHTML del EPUB).
 _XML_INVALID_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 
@@ -54,11 +56,13 @@ def render_page_html(page: dict, media_prefix: str = "media/",
     de fichero esté en el conjunto (evita referencias rotas en el EPUB).
     """
     parts = [
-        f"<h1>{escape_html(page['title'])}</h1>",
+        f"<h1>{escape_html(clean_text(page['title']) or page['url'])}</h1>",
         f"<p class='source-url'>Fuente: <a href=\"{escape_html(page['url'])}\">{escape_html(page['url'])}</a></p>",
     ]
 
-    for b in page["blocks"]:
+    # Se vuelve a limpiar al encuadernar: así los archivos guardados con
+    # versiones anteriores tampoco dejan párrafos vacíos ni espacios sobrantes.
+    for b in tidy_blocks(page["blocks"]):
         btype = b.get("type")
         if btype == "heading":
             lvl = b.get("level", "h2")
@@ -111,7 +115,9 @@ def render_page_html(page: dict, media_prefix: str = "media/",
 EPUB_CSS = (
     "body { font-family: serif; line-height: 1.55; margin: 5%; color: #1f2328; }"
     "h1 { font-size: 1.45em; border-bottom: 1px solid #d0d7de; padding-bottom: 0.2em; }"
-    "h2 { font-size: 1.2em; margin-top: 1.2em; }"
+    "h2 { font-size: 1.2em; margin: 1.1em 0 0.4em; }"
+    "h3, h4 { margin: 0.9em 0 0.3em; }"
+    "p { margin: 0 0 0.6em; }"
     ".source-url { font-size: 0.8em; color: #57606a; word-break: break-all; }"
     "pre { background: #f6f8fa; padding: 0.6em; font-size: 0.85em; white-space: pre-wrap; }"
     "table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: 0.9em; }"
@@ -119,8 +125,9 @@ EPUB_CSS = (
     "figure { margin: 1em 0; text-align: center; }"
     "img { max-width: 100%; height: auto; }"
     "figcaption { font-size: 0.8em; color: #57606a; }"
-    "blockquote { margin: 0.8em 0 0.8em 1em; padding-left: 0.8em; border-left: 3px solid #d0d7de; }"
-    ".li { margin: 0.2em 0; } .dd { margin-left: 1.5em; }"
+    "blockquote { margin: 0.6em 0 0.6em 1em; padding-left: 0.8em; border-left: 3px solid #d0d7de; }"
+    "blockquote p { margin: 0; }"
+    ".li { margin: 0.15em 0; } .dd { margin: 0 0 0.4em 1.5em; } .dt { margin: 0.5em 0 0.1em; }"
     ".media-ref { background: #f6f8fa; padding: 0.5em; border-left: 3px solid #2b6cb0; word-break: break-all; }"
 )
 
@@ -155,7 +162,7 @@ def build_epub(pages: list[dict], book_title: str, epub_path: Path,
     chapters = []
 
     for idx, page in enumerate(pages, start=1):
-        chap_title = (page.get("title") or page.get("url") or f"Capítulo {idx}")[:90]
+        chap_title = (clean_text(page.get("title")) or page.get("url") or f"Capítulo {idx}")[:90]
         chap = epub.EpubHtml(title=chap_title, file_name=f"chap_{idx:03d}.xhtml", lang="es")
         chap.add_item(epub_css)
 
@@ -216,8 +223,9 @@ PDF_CSS = """
   .toc-box ol { margin: 0; padding-left: 18px; font-size: 9pt; }
   .chapter { margin-top: 18px; padding-top: 10px; border-top: 2px solid #cbd5e1; }
   h1 { font-size: 14pt; color: #0f172a; margin: 0 0 4px 0; page-break-after: avoid; }
-  h2 { font-size: 12pt; color: #1e3a5f; margin-top: 12px; page-break-after: avoid; }
-  h3, h4, h5, h6 { font-size: 10.5pt; color: #334155; page-break-after: avoid; }
+  h2 { font-size: 12pt; color: #1e3a5f; margin: 12px 0 4px; page-break-after: avoid; }
+  h3, h4, h5, h6 { font-size: 10.5pt; color: #334155; margin: 10px 0 3px; page-break-after: avoid; }
+  p { margin: 0 0 6px; orphans: 2; widows: 2; }
   .source-url { font-size: 8pt; color: #64748b; word-break: break-all; margin-top: 0; }
   pre { background: #f1f5f9; border: 1px solid #e2e8f0; padding: 8px; font-size: 8.5pt; white-space: pre-wrap; word-wrap: break-word; }
   table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 8.5pt; }
@@ -226,9 +234,11 @@ PDF_CSS = """
   figure { margin: 10px 0; text-align: center; page-break-inside: avoid; }
   figure img { max-width: 100%; max-height: 150mm; height: auto; }
   figcaption { font-size: 8pt; color: #475569; margin-top: 4px; }
-  blockquote { margin: 8px 0 8px 12px; padding-left: 10px; border-left: 3px solid #cbd5e1; color: #475569; }
-  .li { margin: 2px 0; }
-  .dd { margin-left: 1.5em; }
+  blockquote { margin: 6px 0 6px 12px; padding-left: 10px; border-left: 3px solid #cbd5e1; color: #475569; }
+  blockquote p { margin: 0; }
+  .li { margin: 1px 0; }
+  .dt { margin: 6px 0 1px; }
+  .dd { margin: 0 0 4px 1.5em; }
   a { color: #1d4ed8; text-decoration: none; }
   .toc-box a::after { content: leader('.') target-counter(attr(href), page); color: #64748b; }
   .media-ref { background: #f1f5f9; border-left: 3px solid #1e3a5f; padding: 6px 10px; font-size: 9pt; word-break: break-all; }
@@ -238,7 +248,7 @@ PDF_CSS = """
 
 def build_pdf_html(pages: list[dict], book_title: str) -> str:
     toc_items = [
-        f"<li><a href=\"#sec-{i}\">{escape_html(p['title'])}</a></li>"
+        f"<li><a href=\"#sec-{i}\">{escape_html(clean_text(p['title']) or p['url'])}</a></li>"
         for i, p in enumerate(pages, start=1)
     ]
     sections_html = []

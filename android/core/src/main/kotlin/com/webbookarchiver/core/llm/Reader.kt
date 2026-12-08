@@ -1,6 +1,7 @@
 package com.webbookarchiver.core.llm
 
 import com.webbookarchiver.core.Page
+import com.webbookarchiver.core.TextClean
 import org.json.JSONObject
 import java.io.File
 import java.text.Normalizer
@@ -48,40 +49,78 @@ class Reader(
 
         fun tokens(text: String): List<String> {
             val plain = Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
-            return Regex("[a-z0-9]{2,}").findAll(plain).map { it.value }.filter { it !in STOP }.toList()
+            return Regex("[a-z0-9]{2,}").findAll(plain).map { it.value }.filter { it !in STOP }.map { stem(it) }.toList()
+        }
+
+        /**
+         * Raíz aproximada para que la búsqueda encuentre singular y plural, masculino
+         * y femenino ("clases" y "clase", "datos" y "dato").
+         */
+        fun stem(word: String): String {
+            if (word.any { it.isDigit() }) return word
+            var w = word
+            if (w.length > 4 && w.endsWith("es")) w = w.dropLast(2)
+            else if (w.length > 3 && w.endsWith("s")) w = w.dropLast(1)
+            if (w.length > 4 && w.last() in "aeo") w = w.dropLast(1)
+            return w
         }
     }
 
     private val summarizer = Summarizer(router, model, language)
 
-    /** Texto del libro troceado en fragmentos de ~1200 caracteres por capítulo. */
+    /**
+     * Texto del libro troceado en fragmentos de ~1200 caracteres por capítulo.
+     * Se corta por párrafos y cada fragmento lleva delante la sección a la que
+     * pertenece, para que la IA (y la búsqueda) sepan de qué parte hablan.
+     */
     val chunks: List<Chunk> by lazy {
         val out = mutableListOf<Chunk>()
         pages.forEachIndexed { i, p ->
-            val text = summarizer.pageText(p).let { if (it.length < 50) "" else it }
-            // pageText recorta a 6000; para el índice se usa el texto completo.
-            val full = p.blocks.mapNotNull { b ->
-                when (b.type) {
-                    "heading" -> b.text?.let { "\n## $it" }
-                    "text" -> b.text
-                    "table" -> b.rows?.joinToString("\n") { it.joinToString(" | ") }
-                    "code" -> b.text?.take(600)
-                    else -> null
+            val title = TextClean.clean(p.title).ifEmpty { p.url }
+            var section: String? = null
+            val buf = StringBuilder()
+            var bufSection: String? = null
+            fun flush() {
+                val body = buf.toString().trim()
+                if (body.length > 40) {
+                    val head = bufSection?.takeIf { !body.startsWith("#") }?.let { "($it)\n" } ?: ""
+                    out += Chunk(i + 1, title, head + body)
                 }
-            }.joinToString("\n").ifBlank { text }
-            var start = 0
-            while (start < full.length) {
-                var end = minOf(full.length, start + 1200)
-                if (end < full.length) {
-                    val cut = full.lastIndexOf('\n', end).takeIf { it > start + 400 } ?: full.lastIndexOf(' ', end)
-                    if (cut > start + 400) end = cut
-                }
-                val piece = full.substring(start, end).trim()
-                if (piece.length > 40) out += Chunk(i + 1, p.title, piece)
-                start = end
+                buf.setLength(0)
             }
+            for (raw in summarizer.pageText(p, Int.MAX_VALUE).split('\n')) {
+                val line = raw.trimEnd()
+                if (line.isBlank()) continue
+                if (line.startsWith("#")) {
+                    // Un título nuevo empieza fragmento si el actual ya tiene algo de texto.
+                    if (buf.length > 400) flush()
+                    section = line.trimStart('#', ' ')
+                }
+                for (piece in splitLong(line, 1200)) {
+                    if (buf.isNotEmpty() && buf.length + piece.length > 1200) flush()
+                    if (buf.isEmpty()) bufSection = section
+                    buf.append(piece).append('\n')
+                }
+            }
+            flush()
         }
         out
+    }
+
+    /** Parte una línea demasiado larga en trozos que acaban en fin de frase o espacio. */
+    private fun splitLong(line: String, max: Int): List<String> {
+        if (line.length <= max) return listOf(line)
+        val parts = mutableListOf<String>()
+        var rest = line
+        while (rest.length > max) {
+            val window = rest.substring(0, max)
+            val cut = maxOf(window.lastIndexOf(". "), window.lastIndexOf("? "), window.lastIndexOf("! "))
+                .takeIf { it > max / 2 }?.plus(1) ?: window.lastIndexOf(' ').takeIf { it > max / 2 } ?: max
+            parts += rest.substring(0, cut).trim()
+            rest = rest.substring(cut).trim()
+        }
+        if (rest.isNotEmpty()) parts += rest
+        return parts
     }
 
     private val chunkTokens by lazy { chunks.map { tokens(it.title + " " + it.text) } }
@@ -149,10 +188,10 @@ class Reader(
         val perChapter = maxOf(200, maxContextChars / maxOf(1, pages.size))
         val digest = StringBuilder()
         for ((i, p) in pages.withIndex()) {
-            val existing = p.blocks.indexOfFirst { it.type == "heading" && it.text == "Resumen (IA)" }
+            val existing = p.blocks.indexOfFirst { it.type == "heading" && it.text == Summarizer.SUMMARY_HEADING }
                 .takeIf { it >= 0 }?.let { p.blocks.getOrNull(it + 1)?.text }
-            val text = existing ?: summarizer.pageText(p).take(perChapter)
-            val line = "[${i + 1}] ${p.title}: ${text.replace(Regex("\\s+"), " ").take(perChapter)}\n"
+            val text = existing ?: summarizer.pageText(p, perChapter)
+            val line = "[${i + 1}] ${TextClean.clean(p.title)}: ${Summarizer.cut(TextClean.clean(text), perChapter)}\n"
             if (digest.length + line.length > maxContextChars) break
             digest.append(line)
         }

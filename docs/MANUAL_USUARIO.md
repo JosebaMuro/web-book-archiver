@@ -244,13 +244,16 @@ web-book-archiver https://ejemplo.com --browser-path "C:\Program Files\Google\Ch
 
 ## 7. Android (app nativa)
 
-Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.4.0-android.apk`
+Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.5.0-android.apk`
 (carpeta `paquetes/`). Hace lo mismo que la versión de escritorio, con una pantalla
 táctil en lugar de la línea de comandos. Desde la 1.2.0 incluye además **inteligencia
 artificial propia** (ver 7.6) y desde la 1.3.0 un **navegador integrado mejorado** con
 inicio de sesión en tus cuentas (ver 7.7). La 1.4.0 deja **FreeLLMAPI como API
 predeterminada para leer y comprender** los libros, con los modelos ordenados por
-razonamiento (ver 7.6, «Lectura y comprensión»).
+razonamiento (ver 7.6, «Lectura y comprensión»). La 1.5.0 **limpia mejor el texto**: los
+documentos ya no tienen párrafos vacíos, espacios dobles ni espacios antes de comas o
+puntos; recupera el texto escrito sin párrafos (foros y blogs antiguos) y la IA recibe
+el texto ordenado por secciones, con listas, tablas y pies de imagen.
 
 **Requisitos:** Android 8.0 o superior y el «WebView del sistema Android» actualizado
 (viene de serie y se actualiza desde Google Play). El APK pesa unos 17 MB (el motor de

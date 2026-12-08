@@ -66,10 +66,12 @@ object Books {
      */
     fun renderPageHtml(page: Page, mediaPrefix: String = "media/", availableImages: Set<String>? = null): String {
         val parts = mutableListOf(
-            "<h1>${escape(page.title)}</h1>",
+            "<h1>${escape(TextClean.clean(page.title).ifEmpty { page.url })}</h1>",
             "<p class=\"source-url\">Fuente: <a href=\"${escape(page.url)}\">${escape(page.url)}</a></p>",
         )
-        for (b in page.blocks) {
+        // Se vuelve a limpiar al encuadernar: así los archivos guardados con versiones
+        // anteriores tampoco dejan párrafos vacíos ni espacios sobrantes.
+        for (b in TextClean.tidy(page.blocks)) {
             when (b.type) {
                 "heading" -> {
                     var lvl = b.level ?: "h2"
@@ -112,7 +114,9 @@ object Books {
     const val EPUB_CSS =
         "body { font-family: serif; line-height: 1.55; margin: 5%; color: #1f2328; }\n" +
             "h1 { font-size: 1.45em; border-bottom: 1px solid #d0d7de; padding-bottom: 0.2em; }\n" +
-            "h2 { font-size: 1.2em; margin-top: 1.2em; }\n" +
+            "h2 { font-size: 1.2em; margin: 1.1em 0 0.4em; }\n" +
+            "h3, h4 { margin: 0.9em 0 0.3em; }\n" +
+            "p { margin: 0 0 0.6em; }\n" +
             ".source-url { font-size: 0.8em; color: #57606a; word-break: break-all; }\n" +
             "pre { background: #f6f8fa; padding: 0.6em; font-size: 0.85em; white-space: pre-wrap; }\n" +
             "table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: 0.9em; }\n" +
@@ -120,8 +124,9 @@ object Books {
             "figure { margin: 1em 0; text-align: center; }\n" +
             "img { max-width: 100%; height: auto; }\n" +
             "figcaption { font-size: 0.8em; color: #57606a; }\n" +
-            "blockquote { margin: 0.8em 0 0.8em 1em; padding-left: 0.8em; border-left: 3px solid #d0d7de; }\n" +
-            ".li { margin: 0.2em 0; } .dd { margin-left: 1.5em; }\n" +
+            "blockquote { margin: 0.6em 0 0.6em 1em; padding-left: 0.8em; border-left: 3px solid #d0d7de; }\n" +
+            "blockquote p { margin: 0; }\n" +
+            ".li { margin: 0.15em 0; } .dd { margin: 0 0 0.4em 1.5em; } .dt { margin: 0.5em 0 0.1em; }\n" +
             ".media-ref { background: #f6f8fa; padding: 0.5em; border-left: 3px solid #2b6cb0; word-break: break-all; }\n"
 
     fun bookIdentifier(title: String, pages: List<Page>): String {
@@ -158,7 +163,7 @@ object Books {
 
         pages.forEachIndexed { i, page ->
             val idx = i + 1
-            val chapTitle = page.title.ifEmpty { page.url }.ifEmpty { "Capítulo $idx" }.take(90)
+            val chapTitle = TextClean.clean(page.title).ifEmpty { page.url }.ifEmpty { "Capítulo $idx" }.take(90)
             for (b in page.blocks) {
                 if (b.type != "image" || b.path == null) continue
                 val img = resolveMedia(b.path, mediaDir) ?: continue
@@ -272,8 +277,9 @@ $navPoints
   .toc-box ol { margin: 0; padding-left: 18px; font-size: 9pt; }
   .chapter { margin-top: 18px; padding-top: 10px; border-top: 2px solid #cbd5e1; }
   h1 { font-size: 14pt; color: #0f172a; margin: 0 0 4px 0; break-after: avoid; }
-  h2 { font-size: 12pt; color: #1e3a5f; margin-top: 12px; break-after: avoid; }
-  h3, h4, h5, h6 { font-size: 10.5pt; color: #334155; break-after: avoid; }
+  h2 { font-size: 12pt; color: #1e3a5f; margin: 12px 0 4px; break-after: avoid; }
+  h3, h4, h5, h6 { font-size: 10.5pt; color: #334155; margin: 10px 0 3px; break-after: avoid; }
+  p { margin: 0 0 6px; orphans: 2; widows: 2; }
   .source-url { font-size: 8pt; color: #64748b; word-break: break-all; margin-top: 0; }
   pre { background: #f1f5f9; border: 1px solid #e2e8f0; padding: 8px; font-size: 8.5pt; white-space: pre-wrap; word-wrap: break-word;
         -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -283,16 +289,18 @@ $navPoints
   figure { margin: 10px 0; text-align: center; break-inside: avoid; }
   figure img { max-width: 100%; max-height: 150mm; height: auto; }
   figcaption { font-size: 8pt; color: #475569; margin-top: 4px; }
-  blockquote { margin: 8px 0 8px 12px; padding-left: 10px; border-left: 3px solid #cbd5e1; color: #475569; }
-  .li { margin: 2px 0; }
-  .dd { margin-left: 1.5em; }
+  blockquote { margin: 6px 0 6px 12px; padding-left: 10px; border-left: 3px solid #cbd5e1; color: #475569; }
+  blockquote p { margin: 0; }
+  .li { margin: 1px 0; }
+  .dt { margin: 6px 0 1px; }
+  .dd { margin: 0 0 4px 1.5em; }
   a { color: #1d4ed8; text-decoration: none; }
   .media-ref { background: #f1f5f9; border-left: 3px solid #1e3a5f; padding: 6px 10px; font-size: 9pt; word-break: break-all; }
 """
 
     /** HTML completo del PDF (portada, índice con enlaces y capítulos). */
     fun buildPdfHtml(pages: List<Page>, title: String): String {
-        val toc = pages.mapIndexed { i, p -> "<li><a href=\"#sec-${i + 1}\">${escape(p.title)}</a></li>" }.joinToString("")
+        val toc = pages.mapIndexed { i, p -> "<li><a href=\"#sec-${i + 1}\">${escape(TextClean.clean(p.title).ifEmpty { p.url })}</a></li>" }.joinToString("")
         val sections = pages.mapIndexed { i, p ->
             "<section id=\"sec-${i + 1}\" class=\"chapter\">${renderPageHtml(p, mediaPrefix = "media/")}</section>"
         }.joinToString("")

@@ -13,6 +13,9 @@ from urllib.parse import urljoin
 from bs4 import BeautifulSoup, NavigableString, Tag
 
 from .ad_filter import AdCleaner
+from .text_clean import (
+    BLOCK_LEVEL, clean_code, clean_text, element_paragraphs, element_text, is_meaningful, tidy_blocks,
+)
 from .urls import normalize_url
 
 CONTENT_TAGS = [
@@ -27,6 +30,12 @@ HEADING_LEVEL = {"h1": "h1", "h2": "h2", "h3": "h3", "h4": "h4", "h5": "h4", "h6
 MediaDownloader = Callable[[str, str], "str | None"]
 
 VIDEO_HINTS = (".mp4", ".webm", ".mov", ".m4v", ".ogv", ".mkv")
+
+# Contenedores cuyo texto "suelto" (sin <p>) se recupera como párrafos.
+LOOSE_TEXT_PARENTS = ["div", "section", "article", "main", "body", "center"]
+# Si el texto está dentro de uno de estos, ya lo recoge su propio bloque.
+_OWNED_BY = set(CONTENT_TAGS) | {"figure", "figcaption", "a", "button", "label", "summary"}
+_MEDIA_TAGS = {"img", "audio", "video", "picture", "table", "pre"}
 
 
 @dataclass
@@ -66,7 +75,7 @@ def extract_table(table_el: Tag) -> list[list[str]]:
         # Ignora filas de tablas anidadas: pertenecen a otra tabla.
         if tr.find_parent("table") is not table_el:
             continue
-        cells = [td.get_text(" ", strip=True) for td in tr.find_all(["th", "td"], recursive=False)]
+        cells = [element_text(td) for td in tr.find_all(["th", "td"], recursive=False)]
         if any(cells):
             rows.append(cells)
     return rows
@@ -74,24 +83,78 @@ def extract_table(table_el: Tag) -> list[list[str]]:
 
 def _own_list_item_text(li: Tag) -> str:
     """Texto de un ``<li>`` sin el de sus sublistas (que generan bloques propios)."""
-    pieces: list[str] = []
-    for s in li.find_all(string=True):
-        if not isinstance(s, NavigableString):
-            continue
-        if s.find_parent("li") is li:
-            pieces.append(str(s))
-    return " ".join(" ".join(pieces).split())
+    return element_text(li, skip=lambda t: t.name in ("li", "ul", "ol"))
 
 
 def _code_text(pre: Tag) -> str:
     """Conserva la indentación del código; solo recorta líneas vacías extremas."""
-    text = pre.get_text()
-    lines = text.replace("\r\n", "\n").split("\n")
+    text = pre.get_text().replace("\r\n", "\n")
+    lines = text.split("\n")
     while lines and not lines[0].strip():
         lines.pop(0)
-    while lines and not lines[-1].strip():
-        lines.pop()
-    return "\n".join(line.rstrip() for line in lines)
+    return clean_code("\n".join(lines))
+
+
+def _is_inline(node) -> bool:
+    """Nodo que forma parte de una línea de texto (no abre un bloque nuevo)."""
+    if isinstance(node, NavigableString):
+        return True
+    if not isinstance(node, Tag):
+        return False
+    if node.name in BLOCK_LEVEL or node.name in _MEDIA_TAGS or node.name in ("audio", "video"):
+        return False
+    # Un <a> o <span> que envuelve bloques (tarjetas) cuenta como bloque.
+    return node.find(list(BLOCK_LEVEL)) is None
+
+
+def _worth_wrapping(run: list) -> bool:
+    texts, link_chars = [], 0
+    for n in run:
+        if isinstance(n, Tag):
+            texts.append(element_text(n))
+            anchors = [n] if n.name == "a" else n.find_all("a")
+            link_chars += sum(len(element_text(a)) for a in anchors)
+        elif type(n) is NavigableString:
+            texts.append(str(n))
+    txt = clean_text(" ".join(texts))
+    if not is_meaningful(txt):
+        return False
+    if link_chars >= len(txt) * 0.8:
+        return False  # casi todo enlaces: menús, migas de pan, "leer más"...
+    return len(txt) >= 20 or txt[-1] in ".!?:…»\")"
+
+
+def wrap_loose_text(soup: BeautifulSoup, container: Tag) -> None:
+    """Envuelve en <p> el texto que cuelga directamente de <div>/<section>...
+
+    Muchas webs (foros, blogs antiguos, editores visuales) escriben párrafos
+    sin <p>, separados con <br>. Antes ese texto se perdía; ahora se convierte
+    en párrafos en su sitio, respetando el orden del documento.
+    """
+    parents = [container] + container.find_all(LOOSE_TEXT_PARENTS)
+    for parent in parents:
+        if parent.parent is None and parent is not container:
+            continue
+        if parent.name not in LOOSE_TEXT_PARENTS and parent is not container:
+            continue
+        if parent.find_parent(list(_OWNED_BY)) is not None:
+            continue
+        run: list = []
+
+        def flush() -> None:
+            if run and _worth_wrapping(run):
+                p = soup.new_tag("p")
+                run[0].insert_before(p)
+                for n in run:
+                    p.append(n.extract())
+            run.clear()
+
+        for child in list(parent.children):
+            if _is_inline(child) or (isinstance(child, Tag) and child.name in ("img", "picture")):
+                run.append(child)
+            else:
+                flush()
+        flush()
 
 
 def _img_src(el: Tag) -> str | None:
@@ -155,15 +218,16 @@ def extract_content(
 
     # 2) Título: <title> se lee antes de limpiar (vive en <head>).
     title_tag = soup.find("title")
-    head_title = title_tag.get_text(" ", strip=True) if title_tag else ""
+    head_title = clean_text(title_tag.get_text(" ")) if title_tag else ""
 
     soup = cleaner.clean(soup)
 
     h1_tag = soup.find("h1")
-    h1_text = h1_tag.get_text(" ", strip=True) if h1_tag else ""
+    h1_text = element_text(h1_tag) if h1_tag else ""
     title = h1_text or head_title or page_url
 
     container = soup.find("main") or soup.find("article") or soup.body or soup
+    wrap_loose_text(soup, container)
     blocks: list[dict] = []
     seen_media: set[str] = set()
     title_heading_skipped = False
@@ -178,7 +242,7 @@ def extract_content(
             continue
 
         if name in HEADING_LEVEL:
-            txt = el.get_text(" ", strip=True)
+            txt = element_text(el)
             if not txt:
                 continue
             # El título de la página ya se pinta como <h1>: no lo repetimos.
@@ -194,9 +258,10 @@ def extract_content(
                 blocks.append({"type": "text", "tag": "li", "text": txt, "depth": max(depth, 0)})
 
         elif name in ("p", "blockquote", "dt", "dd"):
-            txt = el.get_text(" ", strip=True)
-            if len(txt) > 1:
-                blocks.append({"type": "text", "tag": name, "text": txt})
+            # Dos <br> seguidos dentro de un párrafo separan párrafos de verdad.
+            for txt in element_paragraphs(el):
+                if len(txt) > 1:
+                    blocks.append({"type": "text", "tag": name, "text": txt})
 
         elif name == "pre":
             code_txt = _code_text(el)
@@ -223,7 +288,7 @@ def extract_content(
                 blocks.append({
                     "type": "image",
                     "path": local_path,
-                    "alt": str(el.get("alt", "")).strip(),
+                    "alt": clean_text(str(el.get("alt", ""))),
                     "url": abs_src if not abs_src.startswith("data:") else "",
                 })
 
@@ -247,4 +312,4 @@ def extract_content(
         m_type = "video" if any(ext in m_url.lower() for ext in VIDEO_HINTS) else "audio"
         blocks.append({"type": m_type, "path": download(m_url, m_type), "url": m_url})
 
-    return ExtractedPage(title=title, blocks=blocks, links=list(dict.fromkeys(raw_links)))
+    return ExtractedPage(title=title, blocks=tidy_blocks(blocks), links=list(dict.fromkeys(raw_links)))

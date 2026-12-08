@@ -2,6 +2,7 @@ package com.webbookarchiver.core
 
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
+import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 
 /** (url absoluta, tipo "image" | "audio" | "video") -> ruta local relativa o null. */
@@ -22,6 +23,12 @@ object Extractor {
     private val HEADING_LEVEL = mapOf("h1" to "h1", "h2" to "h2", "h3" to "h3", "h4" to "h4", "h5" to "h4", "h6" to "h4")
     private val VIDEO_HINTS = listOf(".mp4", ".webm", ".mov", ".m4v", ".ogv", ".mkv")
     private const val LAZY_GIF_PREFIX = "data:image/gif;base64,R0lGOD"
+
+    /** Contenedores cuyo texto "suelto" (sin <p>) se recupera como párrafos. */
+    private val LOOSE_TEXT_PARENTS = setOf("div", "section", "article", "main", "body", "center")
+    /** Si el texto está dentro de uno de estos, ya lo recoge su propio bloque. */
+    private val OWNED_BY = CONTENT_TAGS.toSet() + setOf("figure", "figcaption", "a", "button", "label", "summary")
+    private val MEDIA_TAGS = setOf("img", "audio", "video", "picture", "table", "pre")
 
     /** Elige la variante de mayor ancho (w) o densidad (x) de un srcset. */
     fun pickBestSrcset(srcset: String): String? {
@@ -66,7 +73,7 @@ object Extractor {
         val rows = mutableListOf<List<String>>()
         for (tr in table.select("tr")) {
             if (tr.nearestAncestor("table") !== table) continue // fila de una tabla anidada
-            val cells = tr.children().filter { it.normalName() == "th" || it.normalName() == "td" }.map { it.text() }
+            val cells = tr.children().filter { it.normalName() == "th" || it.normalName() == "td" }.map { TextClean.text(it) }
             if (cells.any { it.isNotEmpty() }) rows += cells
         }
         return rows
@@ -74,25 +81,76 @@ object Extractor {
 
     /** Texto de un <li> sin el de sus sublistas (que generan bloques propios). */
     private fun ownListItemText(li: Element): String {
-        val pieces = mutableListOf<String>()
-        fun walk(el: Element) {
-            for (node in el.childNodes()) {
-                when (node) {
-                    is TextNode -> pieces += node.wholeText
-                    is Element -> if (node.normalName() != "li") walk(node)
-                }
-            }
-        }
-        walk(li)
-        return pieces.joinToString(" ").split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+        return TextClean.text(li) { it.normalName() == "li" || it.normalName() == "ul" || it.normalName() == "ol" }
     }
 
     /** Conserva la indentación del código; solo recorta líneas vacías extremas. */
     private fun codeText(pre: Element): String {
         val lines = pre.wholeText().replace("\r\n", "\n").split("\n").toMutableList()
         while (lines.isNotEmpty() && lines.first().isBlank()) lines.removeAt(0)
-        while (lines.isNotEmpty() && lines.last().isBlank()) lines.removeAt(lines.size - 1)
-        return lines.joinToString("\n") { it.trimEnd() }
+        return TextClean.cleanCode(lines.joinToString("\n"))
+    }
+
+    private fun Element.hasBlockDescendant(): Boolean =
+        getAllElements().any { it !== this && it.normalName() in TextClean.BLOCK_LEVEL }
+
+    /** Nodo que forma parte de una línea de texto (no abre un bloque nuevo). */
+    private fun isInline(node: Node): Boolean = when (node) {
+        is TextNode -> true
+        is Element -> {
+            val n = node.normalName()
+            n !in TextClean.BLOCK_LEVEL && n !in MEDIA_TAGS && n != "audio" && n != "video" &&
+                !node.hasBlockDescendant() // un <a>/<span> que envuelve tarjetas cuenta como bloque
+        }
+        else -> false
+    }
+
+    private fun worthWrapping(run: List<Node>): Boolean {
+        val texts = mutableListOf<String>()
+        var linkChars = 0
+        for (n in run) {
+            when (n) {
+                is Element -> {
+                    texts += TextClean.text(n)
+                    val anchors = if (n.normalName() == "a") listOf(n) else n.select("a")
+                    linkChars += anchors.sumOf { TextClean.text(it).length }
+                }
+                is TextNode -> texts += n.wholeText
+            }
+        }
+        val txt = TextClean.clean(texts.joinToString(" "))
+        if (!TextClean.isMeaningful(txt)) return false
+        if (linkChars >= txt.length * 0.8) return false // menús, migas de pan, "leer más"...
+        return txt.length >= 20 || txt.last() in ".!?:…»\")"
+    }
+
+    /**
+     * Envuelve en <p> el texto que cuelga directamente de <div>/<section>... Muchas
+     * webs escriben párrafos sin <p>, separados con <br>; antes ese texto se perdía.
+     */
+    fun wrapLooseText(container: Element) {
+        val parents = listOf(container) + container.select(LOOSE_TEXT_PARENTS.joinToString(",")).filter { it !== container }
+        for (parent in parents) {
+            if (parent !== container && parent.normalName() !in LOOSE_TEXT_PARENTS) continue
+            if (parent.parents().any { it.normalName() in OWNED_BY }) continue
+            val run = mutableListOf<Node>()
+            fun flush() {
+                if (run.isNotEmpty() && worthWrapping(run)) {
+                    val p = Element("p")
+                    run[0].before(p)
+                    for (n in run) p.appendChild(n) // appendChild lo saca de su sitio anterior
+                }
+                run.clear()
+            }
+            for (child in parent.childNodes().toList()) {
+                if (isInline(child) || (child is Element && (child.normalName() == "img" || child.normalName() == "picture"))) {
+                    run += child
+                } else if (child is TextNode || child is Element) {
+                    flush()
+                }
+            }
+            flush()
+        }
     }
 
     private fun imgSrc(el: Element): String? {
@@ -150,14 +208,15 @@ object Extractor {
         }
 
         // 2) Título: <title> se lee antes de limpiar (vive en <head>).
-        val headTitle = doc.selectFirst("title")?.text().orEmpty()
+        val headTitle = TextClean.clean(doc.selectFirst("title")?.text())
 
         cleaner.clean(doc)
 
-        val h1Text = doc.selectFirst("h1")?.text().orEmpty()
+        val h1Text = doc.selectFirst("h1")?.let { TextClean.text(it) }.orEmpty()
         val title = h1Text.ifEmpty { headTitle.ifEmpty { pageUrl } }
 
         val container: Element = doc.selectFirst("main") ?: doc.selectFirst("article") ?: doc.body() ?: doc
+        wrapLooseText(container)
         val blocks = mutableListOf<Block>()
         val seenMedia = mutableSetOf<String>()
         var titleHeadingSkipped = false
@@ -171,7 +230,7 @@ object Extractor {
 
             when {
                 name in HEADING_LEVEL -> {
-                    val txt = el.text()
+                    val txt = TextClean.text(el)
                     if (txt.isEmpty()) continue
                     // El título de la página ya se pinta como <h1>: no lo repetimos.
                     if (!titleHeadingSkipped && name == "h1" && txt == title) {
@@ -188,8 +247,10 @@ object Extractor {
                     }
                 }
                 name == "p" || name == "blockquote" || name == "dt" || name == "dd" -> {
-                    val txt = el.text()
-                    if (txt.length > 1) blocks += Block(type = "text", tag = name, text = txt)
+                    // Dos <br> seguidos dentro de un párrafo separan párrafos de verdad.
+                    for (txt in TextClean.paragraphs(el)) {
+                        if (txt.length > 1) blocks += Block(type = "text", tag = name, text = txt)
+                    }
                 }
                 name == "pre" -> {
                     val code = codeText(el)
@@ -208,7 +269,7 @@ object Extractor {
                     val local = download(abs, "image")
                     if (local != null) {
                         blocks += Block(
-                            type = "image", path = local, alt = el.attr("alt").trim(),
+                            type = "image", path = local, alt = TextClean.clean(el.attr("alt")),
                             url = if (abs.startsWith("data:")) "" else abs,
                         )
                     }
@@ -231,6 +292,6 @@ object Extractor {
             blocks += Block(type = type, path = download(m, type), url = m)
         }
 
-        return ExtractedPage(title = title, blocks = blocks, links = rawLinks.toList())
+        return ExtractedPage(title = title, blocks = TextClean.tidy(blocks), links = rawLinks.toList())
     }
 }
