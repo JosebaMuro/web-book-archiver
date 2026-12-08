@@ -16,6 +16,11 @@ data class ChatRequest(
     val maxTokens: Int? = null,
     val stop: List<String> = emptyList(),
     val seed: Int? = null,
+    /**
+     * Solo para el modelo local: false pide a los modelos que razonan (Qwen3) que
+     * respondan sin pensar antes, mucho más rápido en el móvil. No se envía a la nube.
+     */
+    val localThinking: Boolean? = null,
 ) {
     companion object {
         /** Lee el JSON de una petición OpenAI. Acepta contenido como texto o lista de partes. */

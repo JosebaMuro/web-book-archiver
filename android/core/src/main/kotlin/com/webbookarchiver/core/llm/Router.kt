@@ -10,6 +10,8 @@ interface RouterConfig {
     fun chain(): List<ChainEntry>
     /** true: el modelo local va primero en "auto"; false: va al final, como reserva. */
     fun preferLocal(): Boolean
+    /** Cómo se ordena "auto". Por defecto, por capacidad de razonamiento. */
+    fun strategy(): RoutingStrategy = RoutingStrategy.DEFAULT
 }
 
 /** Proveedor del modelo local (la app lo carga/descarga bajo demanda). */
@@ -57,6 +59,16 @@ class Router(
     private val cooldown = ConcurrentHashMap<String, Long>()
     /** Claves rechazadas (401/403): no se vuelven a usar hasta cambiar la configuración. */
     private val badKeys = ConcurrentHashMap.newKeySet<String>()
+    /** Éxitos y fallos por "proveedor/modelo" (fiabilidad para ordenar la cadena). */
+    private val outcomes = ConcurrentHashMap<String, LongArray>()
+
+    private fun record(publicId: String, ok: Boolean) {
+        val a = outcomes.getOrPut(publicId) { LongArray(2) }
+        synchronized(a) { if (ok) a[0]++ else a[1]++ }
+    }
+
+    private fun stats(publicId: String): Pair<Long, Long> =
+        outcomes[publicId]?.let { a -> synchronized(a) { a[0] to a[1] } } ?: (0L to 0L)
 
     fun resetFailures() {
         cooldown.clear()
@@ -70,9 +82,13 @@ class Router(
                 (it.apiKey.isNotBlank() || providerId.startsWith("custom:"))
         }
 
-    private fun baseUrlFor(providerId: String): String? =
-        if (providerId.startsWith("custom:")) config.credentials().firstOrNull { it.providerId == providerId }?.baseUrl
-        else Providers.byId(providerId)?.baseUrl
+    private fun baseUrlFor(providerId: String): String? {
+        val cred = config.credentials().firstOrNull { it.providerId == providerId }
+        if (providerId.startsWith("custom:")) return cred?.baseUrl
+        val p = Providers.byId(providerId) ?: return null
+        // Proveedores cuya URL pone el usuario (su propio servidor FreeLLMAPI).
+        return if (p.userBaseUrl) cred?.baseUrl?.takeIf { it.isNotBlank() } ?: p.baseUrl else p.baseUrl
+    }
 
     private fun labelFor(providerId: String): String =
         Providers.byId(providerId)?.name
@@ -91,9 +107,20 @@ class Router(
         return catalog + custom
     }
 
-    /** Cadena efectiva (con el modelo local en su sitio) para "auto". */
-    fun effectiveChain(): List<ChainEntry> {
-        val base = config.chain().ifEmpty { defaultChain() }.filter { it.enabled && it.providerId != ChainEntry.LOCAL }
+    private fun scored(e: ChainEntry): ScoredEntry {
+        val m = Providers.model(e.providerId, e.modelId)
+        // Servicios propios o modelos fuera del catálogo: nivel intermedio, "sin opinión" (como FreeLLMAPI).
+        return if (m != null) ScoredEntry(e, m.tier, m.rank, m.speedRank, m.thinking, m.contextWindow)
+        else ScoredEntry(e, Tier.LARGE, 10, 6, false, 131072)
+    }
+
+    /**
+     * Cadena efectiva (con el modelo local en su sitio) para "auto", ordenada según
+     * [strategy]. [minContext] manda al final los modelos con poco contexto.
+     */
+    fun effectiveChain(strategy: RoutingStrategy = config.strategy(), minContext: Int = 0): List<ChainEntry> {
+        val raw = config.chain().ifEmpty { defaultChain() }.filter { it.enabled && it.providerId != ChainEntry.LOCAL }
+        val base = Scoring.order(raw.map { scored(it) }, strategy, minContext, ::stats)
         val localEntry = if (local?.availableModelName() != null) listOf(ChainEntry(ChainEntry.LOCAL, ChainEntry.LOCAL)) else emptyList()
         val disabledLocal = config.chain().any { it.providerId == ChainEntry.LOCAL && !it.enabled }
         if (disabledLocal) return base
@@ -103,14 +130,26 @@ class Router(
     /** Modelos que se anuncian en /v1/models. */
     fun listModels(): List<Pair<String, String>> {
         val out = mutableListOf("auto" to "freellmapi-router")
+        RoutingStrategy.entries.filter { it != RoutingStrategy.PRIORITY }.forEach { out += "auto:${it.id}" to "freellmapi-router" }
+        RoutingProfiles.ALL.forEach { out += "auto:${it.id}" to "freellmapi-router" }
         local?.availableModelName()?.let { out += ChainEntry.LOCAL to "local:$it" }
         effectiveChain().filter { it.providerId != ChainEntry.LOCAL }.forEach { out += it.publicId to it.providerId }
         return out.distinctBy { it.first }
     }
 
-    private fun candidatesFor(model: String): List<ChainEntry> {
+    /**
+     * Modelos que se probarán, en orden, para el nombre de modelo pedido.
+     * "auto:<estrategia>" o "auto:<perfil>"; un perfil desconocido es un error (como en FreeLLMAPI).
+     */
+    fun candidatesFor(model: String): List<ChainEntry> {
         val m = model.trim()
-        if (m.isEmpty() || m == "auto" || m == "freellmapi" || m.startsWith("auto:")) return effectiveChain()
+        if (m.isEmpty() || m.equals("auto", true) || m.equals("freellmapi", true)) return effectiveChain()
+        if (m.startsWith("auto:", ignoreCase = true)) {
+            val name = m.substring(5)
+            RoutingStrategy.fromAlias(name)?.let { return effectiveChain(it) }
+            RoutingProfiles.byId(name)?.let { return effectiveChain(it.strategy, it.minContext) }
+            throw IllegalArgumentException("estrategia o perfil desconocido: $name (usa auto:smart, auto:fast, auto:reliable, auto:balanced o auto:lectura)")
+        }
         if (m == ChainEntry.LOCAL || m.startsWith("local:")) return listOf(ChainEntry(ChainEntry.LOCAL, ChainEntry.LOCAL))
         val chain = effectiveChain()
         chain.firstOrNull { it.publicId == m }?.let { return listOf(it) }
@@ -166,6 +205,7 @@ class Router(
                 c.promptTokens.addAndGet(result.promptTokens.toLong())
                 c.completionTokens.addAndGet(result.completionTokens.toLong())
                 cooldown.remove(entry.publicId)
+                record(entry.publicId, true)
                 val publicModel = if (entry.providerId == ChainEntry.LOCAL) "local:${result.model}" else entry.publicId
                 return result.copy(provider = entry.providerId, model = publicModel)
             } catch (e: Exception) {
@@ -173,6 +213,7 @@ class Router(
                 c.errors.incrementAndGet()
                 c.lastError = e.message
                 attempts += "${entry.publicId}: ${e.message}"
+                if (!(e is ProviderException && e.status == 0 && e.message?.contains("sin clave") == true)) record(entry.publicId, false)
                 if (e is ProviderException) {
                     when {
                         e.status == 401 || e.status == 403 ->

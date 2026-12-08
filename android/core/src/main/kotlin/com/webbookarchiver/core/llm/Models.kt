@@ -20,26 +20,41 @@ data class ModelEntry(
     /** RAM aproximada que necesita el móvil (MB). */
     val minRamMb: Int,
     val license: String,
+    /** Capacidad de razonamiento orientativa (0-100) con la que se ordena la lista. */
+    val reasoning: Int = 0,
+    /** Piensa antes de responder (más lento, mejor comprensión). */
+    val thinking: Boolean = false,
 )
 
 object ModelCatalog {
     private fun hf(repo: String, file: String) = "https://huggingface.co/$repo/resolve/main/$file?download=true"
 
     // Tamaños y SHA-256 comprobados en la API de Hugging Face (dic. 2026).
+    // La lista se muestra ordenada por capacidad de razonamiento.
     val ALL = listOf(
+        ModelEntry(
+            "qwen3-1.7b", "Qwen3 1.7B (Q4_K_M) · razona",
+            "Recomendado para comprender: piensa antes de responder (más lento). Buen español.",
+            hf("unsloth/Qwen3-1.7B-GGUF", "Qwen3-1.7B-Q4_K_M.gguf"),
+            "Qwen3-1.7B-Q4_K_M.gguf", 1_107_409_472,
+            "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897", 3072, "Apache-2.0",
+            reasoning = 60, thinking = true,
+        ),
         ModelEntry(
             "qwen2.5-0.5b", "Qwen2.5 0.5B Instruct (Q4_K_M)",
             "El más ligero y rápido. Útil para resúmenes cortos y pruebas; respuestas sencillas.",
             hf("bartowski/Qwen2.5-0.5B-Instruct-GGUF", "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf"),
             "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf", 397_808_192,
             "6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653", 2048, "Apache-2.0",
+            reasoning = 15,
         ),
         ModelEntry(
             "qwen2.5-1.5b", "Qwen2.5 1.5B Instruct (Q4_K_M)",
-            "Recomendado: buen equilibrio entre calidad y velocidad; escribe bien en español.",
+            "Rápido y equilibrado; escribe bien en español. Responde sin pensar antes.",
             hf("bartowski/Qwen2.5-1.5B-Instruct-GGUF", "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf"),
             "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf", 986_048_768,
             "1adf0b11065d8ad2e8123ea110d1ec956dab4ab038eab665614adba04b6c3370", 3072, "Apache-2.0",
+            reasoning = 35,
         ),
         ModelEntry(
             "llama3.2-1b", "Llama 3.2 1B Instruct (Q4_K_M)",
@@ -47,6 +62,7 @@ object ModelCatalog {
             hf("bartowski/Llama-3.2-1B-Instruct-GGUF", "Llama-3.2-1B-Instruct-Q4_K_M.gguf"),
             "Llama-3.2-1B-Instruct-Q4_K_M.gguf", 807_694_464,
             "6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83", 3072, "Llama 3.2 Community License",
+            reasoning = 25,
         ),
         ModelEntry(
             "gemma3-1b", "Gemma 3 1B IT (Q4_K_M)",
@@ -54,6 +70,7 @@ object ModelCatalog {
             hf("unsloth/gemma-3-1b-it-GGUF", "gemma-3-1b-it-Q4_K_M.gguf"),
             "gemma-3-1b-it-Q4_K_M.gguf", 806_058_272,
             "8270790f3ab69fdfe860b7b64008d9a19986d8df7e407bb018184caa08798ebd", 3072, "Gemma Terms of Use",
+            reasoning = 28,
         ),
         ModelEntry(
             "llama3.2-3b", "Llama 3.2 3B Instruct (Q4_K_M)",
@@ -61,8 +78,12 @@ object ModelCatalog {
             hf("bartowski/Llama-3.2-3B-Instruct-GGUF", "Llama-3.2-3B-Instruct-Q4_K_M.gguf"),
             "Llama-3.2-3B-Instruct-Q4_K_M.gguf", 2_019_377_696,
             "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff", 6144, "Llama 3.2 Community License",
+            reasoning = 45,
         ),
     )
+
+    /** Ordenados de mejor a peor razonamiento. */
+    val BY_REASONING: List<ModelEntry> get() = ALL.sortedByDescending { it.reasoning }
 
     fun byId(id: String) = ALL.firstOrNull { it.id == id }
 }

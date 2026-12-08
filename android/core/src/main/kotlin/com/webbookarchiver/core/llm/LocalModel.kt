@@ -60,7 +60,7 @@ class LocalModel private constructor(
     fun chat(request: ChatRequest, sink: TokenSink? = null): ChatResult = synchronized(busy) {
         check(handle != 0L) { "modelo cerrado" }
         cancelRequested.set(false)
-        val prompt = formatPrompt(request.messages)
+        val prompt = formatPrompt(messagesFor(request))
         val decoder = Charsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPLACE)
             .onUnmappableCharacter(CodingErrorAction.REPLACE)
@@ -122,6 +122,14 @@ class LocalModel private constructor(
             else -> "stop"
         }
         ChatResult(full.toString(), "local", name, promptTokens, generated, finish)
+    }
+
+    /** Qwen3 entiende "/no_think" al final del mensaje del usuario para no razonar. */
+    private fun messagesFor(request: ChatRequest): List<ChatMessage> {
+        if (request.localThinking != false || !name.contains("qwen3", ignoreCase = true)) return request.messages
+        val i = request.messages.indexOfLast { it.role == "user" }
+        if (i < 0) return request.messages
+        return request.messages.toMutableList().also { it[i] = it[i].copy(content = it[i].content + " /no_think") }
     }
 
     override fun close() {

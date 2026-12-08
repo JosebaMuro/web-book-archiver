@@ -43,7 +43,13 @@ class FakeOpenAi {
     }
 }
 
-class TestConfig(var creds: List<Credential>, var chainList: List<ChainEntry> = emptyList(), var local: Boolean = false) : RouterConfig {
+class TestConfig(
+    var creds: List<Credential>,
+    var chainList: List<ChainEntry> = emptyList(),
+    var local: Boolean = false,
+    var strat: RoutingStrategy = RoutingStrategy.DEFAULT,
+) : RouterConfig {
+    override fun strategy() = strat
     override fun credentials() = creds
     override fun chain() = chainList
     override fun preferLocal() = local
@@ -75,7 +81,8 @@ class RouterTest {
             if (name == "a") Triple(429, mapOf("Retry-After" to "30"), """{"error":{"message":"rate limited"}}""")
             else FakeOpenAi.json("desde b")
         }
-        val r = Router(TestConfig(listOf(custom("a"), custom("b"))), null, clock = { now })
+        // Orden manual: así se ve el efecto de la pausa sin que influya la fiabilidad.
+        val r = Router(TestConfig(listOf(custom("a"), custom("b")), strat = RoutingStrategy.PRIORITY), null, clock = { now })
         val res = r.chat(hi)
         assertEquals("desde b", res.text)
         assertEquals("custom:b", res.provider)
@@ -199,7 +206,8 @@ class ApiServerTest {
         val (code, body) = call("GET", "/v1/models")
         assertEquals(200, code)
         val ids = JSONObject(body).getJSONArray("data").let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("id") } }
-        assertEquals(listOf("auto", "local", "custom:a/m1"), ids)
+        assertEquals(listOf("auto", "local", "custom:a/m1"), ids.filter { !it.startsWith("auto:") })
+        assertTrue("auto:lectura" in ids)
         assertEquals(404, call("GET", "/nada").first)
     }
 

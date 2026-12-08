@@ -108,11 +108,29 @@ class OpenAiClient(
         }.replace(Regex("\\s+"), " ").take(300)
     }
 
+    /**
+     * El contenido puede ser texto o, en modelos que razonan (Magistral), una lista
+     * de partes "thinking"/"text": solo se devuelve el texto de la respuesta.
+     */
+    private fun contentOf(c: Any?): String = when (c) {
+        null, JSONObject.NULL -> ""
+        is String -> c
+        is JSONArray -> (0 until c.length()).joinToString("") { i ->
+            val part = c.optJSONObject(i)
+            when {
+                part == null -> c.optString(i, "")
+                part.optString("type") == "text" -> part.optString("text")
+                else -> "" // "thinking" y otros tipos se omiten
+            }
+        }
+        else -> c.toString()
+    }
+
     private fun readJson(conn: HttpURLConnection, provider: String, modelId: String): ChatResult {
         val o = JSONObject(conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) })
         val choice = o.optJSONArray("choices")?.optJSONObject(0)
             ?: throw ProviderException(provider, 502, "respuesta sin 'choices'")
-        val text = choice.optJSONObject("message")?.optString("content").orEmpty()
+        val text = contentOf(choice.optJSONObject("message")?.opt("content"))
         val usage = o.optJSONObject("usage")
         return ChatResult(
             text, provider, o.optString("model", modelId),
@@ -142,7 +160,7 @@ class OpenAiClient(
                     completionTokens = it.optInt("completion_tokens", completionTokens)
                 }
                 val choice = o.optJSONArray("choices")?.optJSONObject(0) ?: continue
-                val delta = choice.optJSONObject("delta")?.optString("content").orEmpty()
+                val delta = contentOf(choice.optJSONObject("delta")?.opt("content"))
                 if (delta.isNotEmpty() && delta != "null") {
                     full.append(delta)
                     if (!sink.onToken(delta)) {

@@ -434,5 +434,26 @@ Pruebas (`gradle :core:test`, ver `android/native/README.md`):
 | Enrutador contra un servidor OpenAI falso: failover, 429 + `Retry-After`, clave inválida, streaming, reserva local, modelo explícito, sin rutas | 6/6 |
 | Servidor API: auth, `/v1/models`, JSON, SSE, reserva local, 400/404 | 2/2 |
 | Descarga: redirección, reanudación tras corte, SHA-256 incorrecto | 5/5 |
+
+**1.4.0 · FreeLLMAPI predeterminada para lectura y comprensión.**
+
+- `Routing.kt`: estrategias `auto:smart` (predeterminada), `auto:balanced`, `auto:fast`,
+  `auto:reliable` y orden manual, con los pesos de `scoring.ts` de FreeLLMAPI
+  (fiabilidad / velocidad / inteligencia = 0,35/0,10/0,55 en *smart*). Inteligencia =
+  nivel·1000 − √rango·31 (como FreeLLMAPI) + 150 si el modelo razona, normalizada min-max
+  en la cadena; velocidad desde `speedRank`; fiabilidad = media Beta(1+éxitos, 1+fallos)
+  por modelo, medida en la sesión. Perfil `auto:lectura` = *smart* + modelos con menos de
+  32 k de contexto al final. Nombre `auto:<desconocido>` → `IllegalArgumentException` → 400.
+- Catálogo con `Tier`, `speedRank` y `thinking` (valores de la semilla de FreeLLMAPI) y
+  proveedor `freellmapi` cuya URL pone el usuario (su propio servidor), modelo `auto:smart`.
+- `Reasoning`: quita `<think>…</think>` del texto final y en streaming (etiquetas partidas
+  entre trozos); `OpenAiClient` ignora las partes `thinking` del contenido en lista (Magistral).
+- `Reader`: troceo por capítulo (~1200 caracteres), búsqueda BM25 sin acentos ni palabras
+  vacías, respuesta con citas `[Capítulo N]`, resumen del libro (reutiliza los resúmenes
+  «Resumen (IA)») y explicación de capítulo. `ReaderActivity` en la app.
+- `ChatRequest.localThinking = false` añade `/no_think` para Qwen3 local (resúmenes rápidos).
+- Pruebas nuevas: orden por razonamiento, otras estrategias y perfil, fiabilidad, orden manual,
+  servidor FreeLLMAPI propio, 400 y `X-Routed-Via`, partes de contenido, filtro de
+  razonamiento, búsqueda y preguntas sobre el libro. Total `:core`: 69/69.
 | En un móvil real (rendimiento, memoria, servicio, pantalla) | **pendiente**: no hay emulador ni dispositivo en el entorno de compilación |
 

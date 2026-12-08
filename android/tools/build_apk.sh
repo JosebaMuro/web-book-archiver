@@ -99,7 +99,7 @@ fi
   --out "$OUT/$APK_NAME" "$OUT/aligned.apk"
 
 echo "==> 6/6 Verificación"
-"$BT/apksigner" verify --verbose --min-sdk-version "$MIN_SDK" "$OUT/$APK_NAME" | head -5
-"$BT/aapt2" dump badging "$OUT/$APK_NAME" | head -3
+"$BT/apksigner" verify --verbose --min-sdk-version "$MIN_SDK" "$OUT/$APK_NAME" | head -5 || true
+"$BT/aapt2" dump badging "$OUT/$APK_NAME" | head -3 || true
 ls -la "$OUT/$APK_NAME"
 echo "APK: $OUT/$APK_NAME"

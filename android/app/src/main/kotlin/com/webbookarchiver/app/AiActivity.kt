@@ -28,6 +28,8 @@ import com.webbookarchiver.core.llm.ModelCatalog
 import com.webbookarchiver.core.llm.ModelDownloader
 import com.webbookarchiver.core.llm.OpenAiClient
 import com.webbookarchiver.core.llm.Providers
+import com.webbookarchiver.core.llm.Reasoning
+import com.webbookarchiver.core.llm.RoutingStrategy
 import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -142,10 +144,33 @@ class AiActivity : Activity(), AiEngine.Listener {
         // --- Proveedores
         root.addView(section("Proveedores gratuitos en la nube"))
         root.addView(label("Opcional. Con una clave, \"auto\" usa el mejor modelo disponible y salta al siguiente si uno agota su cuota."))
+        root.addView(label("Orden de \"auto\" (como las estrategias de FreeLLMAPI):"))
+        val strategies = RoutingStrategy.entries
+        root.addView(Spinner(this).apply {
+            adapter = ArrayAdapter(this@AiActivity, android.R.layout.simple_spinner_dropdown_item, strategies.map { it.label })
+            setSelection(strategies.indexOf(engine.config.strategy()))
+            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(p: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                    if (strategies[pos] != engine.config.strategy()) {
+                        engine.config.setStrategy(strategies[pos])
+                        refreshProviders()
+                    }
+                }
+                override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+            }
+        })
         providersBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(providersBox)
         chainText = label("").apply { textSize = 12f }
         root.addView(chainText)
+
+        // --- Lectura
+        root.addView(section("Lectura y comprensión"))
+        root.addView(label(
+            "Los resúmenes al archivar y «Leer con IA» (menú Mis libros › un libro) usan esta API FreeLLMAPI " +
+                "con el perfil preconfigurado «auto:lectura»: los modelos que mejor razonan primero, los de poco contexto " +
+                "al final y el modelo local como reserva. Otras apps pueden pedir el mismo perfil con model=\"auto:lectura\".",
+        ).apply { textSize = 12f })
 
         // --- Chat de prueba
         root.addView(section("Probar"))
@@ -195,7 +220,7 @@ class AiActivity : Activity(), AiEngine.Listener {
         modelsBox.removeAllViews()
         val d = AiEngine.download
         val downloaded = engine.downloadedModels()
-        for (m in ModelCatalog.ALL) {
+        for (m in ModelCatalog.BY_REASONING) {
             val file = File(engine.modelsDir(), m.fileName)
             val isDownloading = d != null && !d.finished && d.fileName == m.fileName
             val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
@@ -456,8 +481,9 @@ class AiActivity : Activity(), AiEngine.Listener {
         }
         providersBox.addView(small("Añadir servicio propio compatible con OpenAI") { editCustom(null) })
         val chain = engine.router.effectiveChain()
-        chainText.text = if (chain.isEmpty()) "Orden de \"auto\": (vacío)" else
-            "Orden de \"auto\": " + chain.joinToString(" → ") { it.publicId }
+        chainText.text = if (chain.isEmpty()) "Orden de \"auto\": (vacío; añade una clave o descarga un modelo local)" else
+            "Orden actual de \"auto\" (${engine.config.strategy().label.substringBefore(" (")}): " +
+                chain.joinToString(" → ") { it.publicId }
         refreshChatModels()
     }
 
@@ -472,9 +498,17 @@ class AiActivity : Activity(), AiEngine.Listener {
             setText(current?.apiKey ?: "")
         }
         val enabled = CheckBox(this).apply { text = "Activado"; isChecked = current?.enabled ?: true }
+        val url = EditText(this).apply {
+            hint = "URL base, p. ej. http://192.168.1.10:3001/v1"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+            setText(current?.baseUrl ?: "")
+            visibility = if (p.userBaseUrl) View.VISIBLE else View.GONE
+        }
         val result = label("").apply { textSize = 12f }
         box.addView(label("Modelos: " + p.models.joinToString(", ") { it.name }).apply { textSize = 12f })
-        p.note?.let { box.addView(label(it).apply { textSize = 12f }) }
+        if (p.note.isNotEmpty()) box.addView(label(p.note).apply { textSize = 12f })
+        box.addView(url)
         box.addView(key)
         box.addView(enabled)
         box.addView(hrow(
@@ -482,9 +516,10 @@ class AiActivity : Activity(), AiEngine.Listener {
             small("Probar") {
                 result.text = "Probando…"
                 val k = key.text.toString().trim()
+                val base = url.text.toString().trim().takeIf { p.userBaseUrl && it.startsWith("http") } ?: p.baseUrl
                 Thread {
                     val msg = try {
-                        val models = OpenAiClient().listModels(p.name, p.baseUrl, k)
+                        val models = OpenAiClient().listModels(p.name, base, k)
                         "✓ Funciona: ${models.size} modelos disponibles"
                     } catch (e: Exception) {
                         "✗ ${e.message}"
@@ -499,7 +534,12 @@ class AiActivity : Activity(), AiEngine.Listener {
             .setView(box)
             .setPositiveButton("Guardar") { _, _ ->
                 val k = key.text.toString().trim()
-                if (k.isEmpty()) cfg.removeCredential(id) else cfg.upsertCredential(Credential(id, k, enabled.isChecked))
+                val u = url.text.toString().trim().takeIf { p.userBaseUrl && it.startsWith("http") }
+                if (p.userBaseUrl && u == null) {
+                    Toast.makeText(this, "Falta la URL de tu servidor FreeLLMAPI", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (k.isEmpty()) cfg.removeCredential(id) else cfg.upsertCredential(Credential(id, k, enabled.isChecked, u))
                 engine.router.resetFailures()
                 AiEngine.changed()
             }
@@ -561,12 +601,15 @@ class AiActivity : Activity(), AiEngine.Listener {
         val t0 = System.currentTimeMillis()
         chatThread = Thread({
             val msg = try {
-                val r = engine.router.chat(
-                    ChatRequest(model = model, messages = listOf(ChatMessage("user", q)), stream = true, maxTokens = 512),
-                ) { piece ->
+                val filter = Reasoning.StreamFilter { piece ->
                     runOnUiThread { chatOutput.append(piece) }
                     !chatCancel
                 }
+                val r = engine.router.chat(
+                    ChatRequest(model = model, messages = listOf(ChatMessage("user", q)), stream = true, maxTokens = 1500),
+                    filter,
+                )
+                filter.finish()
                 val secs = (System.currentTimeMillis() - t0) / 1000.0
                 val speed = if (r.completionTokens > 0 && secs > 0) " · %.1f tokens/s".format(r.completionTokens / secs) else ""
                 "\n\n— ${r.model}, %.1f s$speed".format(secs)

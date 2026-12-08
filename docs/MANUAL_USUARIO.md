@@ -244,11 +244,13 @@ web-book-archiver https://ejemplo.com --browser-path "C:\Program Files\Google\Ch
 
 ## 7. Android (app nativa)
 
-Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.3.0-android.apk`
+Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.4.0-android.apk`
 (carpeta `paquetes/`). Hace lo mismo que la versión de escritorio, con una pantalla
 táctil en lugar de la línea de comandos. Desde la 1.2.0 incluye además **inteligencia
 artificial propia** (ver 7.6) y desde la 1.3.0 un **navegador integrado mejorado** con
-inicio de sesión en tus cuentas (ver 7.7).
+inicio de sesión en tus cuentas (ver 7.7). La 1.4.0 deja **FreeLLMAPI como API
+predeterminada para leer y comprender** los libros, con los modelos ordenados por
+razonamiento (ver 7.6, «Lectura y comprensión»).
 
 **Requisitos:** Android 8.0 o superior y el «WebView del sistema Android» actualizado
 (viene de serie y se actualiza desde Google Play). El APK pesa unos 17 MB (el motor de
@@ -342,13 +344,18 @@ compatible con OpenAI** que pueden usar otras apps del móvil o de tu red.
 (se descarga de Hugging Face, una sola vez; la descarga sigue con la pantalla apagada y
 si se corta continúa donde se quedó; al terminar se comprueba que el archivo está íntegro):
 
+La lista aparece ordenada por capacidad de razonamiento:
+
 | Modelo | Tamaño | RAM recomendada | Comentario |
 |---|---|---|---|
-| Qwen2.5 0.5B | 398 MB | 2 GB | el más rápido, respuestas sencillas |
-| **Qwen2.5 1.5B** | 986 MB | 3 GB | **recomendado**, buen español |
-| Llama 3.2 1B | 808 MB | 3 GB | |
+| **Qwen3 1.7B** | 1,1 GB | 3 GB | **recomendado para comprender**: piensa antes de responder (más lento) |
+| Llama 3.2 3B | 2,0 GB | 6 GB | buena calidad, lento |
+| Qwen2.5 1.5B | 986 MB | 3 GB | rápido y equilibrado, buen español |
 | Gemma 3 1B | 806 MB | 3 GB | |
-| Llama 3.2 3B | 2,0 GB | 6 GB | mejor calidad, lento |
+| Llama 3.2 1B | 808 MB | 3 GB | |
+| Qwen2.5 0.5B | 398 MB | 2 GB | el más rápido, respuestas sencillas |
+
+Para los resúmenes de cada capítulo, Qwen3 responde sin «pensar» para ir más rápido.
 
 También puedes **Importar archivo .gguf** (cualquier modelo GGUF que tengas en el móvil)
 o **Descargar desde URL**. En **Ajustes** se elige el contexto (memoria de la
@@ -363,8 +370,11 @@ Debajo se ve qué modelo respondió y a cuántos tokens por segundo.
 
 - URL base: `http://127.0.0.1:3001/v1` (botón **Copiar URL**)
 - Clave (API key): el token `freellmapi-…` (botón **Copiar token**; **Nuevo token** lo cambia)
-- Modelo: `auto` (el mejor disponible, con reserva automática), `local`, o
-  `proveedor/modelo` (por ejemplo `groq/llama-3.3-70b-versatile`)
+- Modelo: `auto` (por defecto, los que mejor razonan primero, con reserva automática),
+  `auto:smart`, `auto:fast`, `auto:reliable`, `auto:balanced` (las estrategias de
+  FreeLLMAPI), `auto:lectura` (perfil de lectura), `local`, o `proveedor/modelo`
+  (por ejemplo `groq/llama-3.3-70b-versatile`). Un perfil desconocido devuelve error 400.
+  Cada respuesta lleva la cabecera `X-Routed-Via` con el modelo que respondió.
 - Rutas: `GET /v1/models`, `POST /v1/chat/completions` (con y sin `stream`), `GET /health`
 
 Funciona con cualquier app o librería que permita cambiar la URL de OpenAI (por ejemplo
@@ -380,6 +390,32 @@ reserva final, o como primera opción si marcas «Usar primero el modelo local»
 Ajustes. Cada proveedor tiene un botón **Conseguir clave** (abre su web) y **Probar**.
 También puedes añadir cualquier **servicio propio compatible con OpenAI** (Ollama o
 LM Studio en tu ordenador, por ejemplo). Las claves se guardan cifradas en el móvil.
+
+**Orden de los modelos.** Por defecto `auto` ordena **por razonamiento**: con la misma
+fórmula que FreeLLMAPI (inteligencia 55 %, fiabilidad 35 %, velocidad 10 %), así que
+primero van los modelos más capaces y los que «piensan» antes de responder (Gemini 2.5
+Pro, GPT-5, DeepSeek V3.1, GPT-OSS 120B, Magistral…), y un modelo que falla mucho baja
+puestos. En «Orden de "auto"» puedes elegir otra estrategia: Equilibrado, Velocidad,
+Fiabilidad u Orden manual. Debajo se ve el orden que se está usando.
+
+**Tu propio servidor FreeLLMAPI.** Si tienes FreeLLMAPI instalado en un ordenador o
+servidor, en el primer proveedor de la lista, «FreeLLMAPI (tu servidor)», pon su URL
+(`http://IP-del-ordenador:3001/v1`) y su clave unificada. Pasa a ser la API principal:
+la app le pide `auto:smart` (que razone) y solo si falla usa los demás proveedores o el
+modelo local.
+
+**Lectura y comprensión.** Ya viene preconfigurado: todo lo relacionado con leer usa la
+API FreeLLMAPI de la app con el perfil **`auto:lectura`** (modelos ordenados por
+razonamiento, los de poco contexto al final y el modelo local como reserva). No hay que
+activar el servidor para esto: solo tener un modelo local o alguna clave.
+
+- Al archivar: casilla «Añadir un resumen con IA a cada capítulo».
+- **Leer con IA:** menú ⋮ › Mis libros › elige un libro › **Leer con IA**:
+  - **Resumen general y conceptos clave** del libro entero (usa los resúmenes de los
+    capítulos si los hay).
+  - **Preguntar al libro**: busca en el libro los fragmentos relacionados con tu
+    pregunta, responde solo con lo que pone e indica los capítulos de donde lo saca.
+  - **Explicar un capítulo** con palabras sencillas y un pequeño glosario.
 
 **Privacidad:** con el modelo local, nada sale del móvil. Con un proveedor en la nube, el
 texto se envía a ese proveedor según sus condiciones (los planes gratuitos pueden usarlo

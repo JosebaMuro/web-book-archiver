@@ -57,6 +57,13 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".ReaderActivity"
+            android:exported="false"
+            android:label="Leer con IA"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Servidor API local (specialUse: debe seguir activo para otras apps) y descargas de modelos. -->
         <service
             android:name=".AiService"

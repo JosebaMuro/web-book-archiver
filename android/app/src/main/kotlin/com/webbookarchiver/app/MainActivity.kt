@@ -473,12 +473,13 @@ class MainActivity : Activity(), ArchiveJob.Listener {
     private fun showBookActions(f: File) {
         AlertDialog.Builder(this)
             .setTitle(f.name)
-            .setItems(arrayOf("Abrir", "Compartir", "Guardar como…", "Borrar este sitio (libros, medios y progreso)")) { _, which ->
+            .setItems(arrayOf("Abrir", "Leer con IA (resumen, preguntas, explicaciones)", "Compartir", "Guardar como…", "Borrar este sitio (libros, medios y progreso)")) { _, which ->
                 when (which) {
                     0 -> openFile(f)
-                    1 -> shareFile(f)
-                    2 -> saveAs(f)
-                    3 -> confirmDelete(f.parentFile!!)
+                    1 -> ReaderActivity.open(this, f.parentFile!!, f.nameWithoutExtension)
+                    2 -> shareFile(f)
+                    3 -> saveAs(f)
+                    4 -> confirmDelete(f.parentFile!!)
                 }
             }
             .show()

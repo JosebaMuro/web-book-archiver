@@ -142,12 +142,13 @@ class ApiServer(
         return Request(parts[0].uppercase(), parts[1].substringBefore('?'), headers, body)
     }
 
-    private fun send(out: OutputStream, status: Int, body: String, type: String = "application/json") {
+    private fun send(out: OutputStream, status: Int, body: String, type: String = "application/json", extra: String = "") {
         val bytes = body.toByteArray(Charsets.UTF_8)
         val head = buildString {
             append("HTTP/1.1 $status ${reason(status)}\r\n")
             append("Content-Type: $type; charset=utf-8\r\n")
             append("Content-Length: ${bytes.size}\r\n")
+            append(extra)
             append(CORS)
             append("Connection: close\r\n\r\n")
         }
@@ -233,6 +234,8 @@ class ApiServer(
             router.chat(req, null)
         } catch (e: NoRouteException) {
             return error(out, 503, e.message ?: "sin modelos", "no_route")
+        } catch (e: IllegalArgumentException) {
+            return error(out, 400, e.message ?: "modelo no válido")
         } catch (e: Exception) {
             return error(out, 502, e.message ?: "error del proveedor", "upstream_error")
         }
@@ -247,7 +250,7 @@ class ApiServer(
                 .put("finish_reason", r.finishReason)))
             .put("usage", usageJson(r))
             .put("x_provider", r.provider)
-        send(out, 200, o.toString())
+        send(out, 200, o.toString(), extra = "X-Routed-Via: ${r.model.replace(Regex("[\\r\\n]"), "")}\r\n")
     }
 
     private fun stream(req: ChatRequest, out: OutputStream) {
@@ -289,6 +292,7 @@ class ApiServer(
             }
         } catch (e: Exception) {
             if (!headerSent) {
+                if (e is IllegalArgumentException) return error(out, 400, e.message ?: "modelo no válido")
                 val status = if (e is NoRouteException) 503 else 502
                 return error(out, status, e.message ?: "error", if (e is NoRouteException) "no_route" else "upstream_error")
             }

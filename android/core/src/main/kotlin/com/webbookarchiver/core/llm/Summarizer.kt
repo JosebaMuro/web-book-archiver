@@ -9,11 +9,11 @@ import com.webbookarchiver.core.Page
  */
 class Summarizer(
     private val router: Router,
-    private val model: String = "auto",
+    private val model: String = "auto:${RoutingProfiles.READING}",
     private val language: String = "español",
     /** Caracteres de la página que se envían como máximo (los modelos locales tienen poco contexto). */
     private val maxInputChars: Int = 6000,
-    private val maxTokens: Int = 220,
+    private val maxTokens: Int = 1024,
 ) {
     fun pageText(page: Page): String = buildString {
         for (b in page.blocks) {
@@ -43,8 +43,9 @@ class Summarizer(
             ),
             temperature = 0.3,
             maxTokens = maxTokens,
+            localThinking = false, // un resumen por capítulo: en el móvil prima la velocidad
         )
-        return router.chat(req, null).text.trim().ifEmpty { null }
+        return Reasoning.strip(router.chat(req, null).text).ifEmpty { null }
     }
 
     /** Copia de la página con el resumen como primer bloque. */

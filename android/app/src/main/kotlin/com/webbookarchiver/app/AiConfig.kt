@@ -9,6 +9,8 @@ import com.webbookarchiver.core.llm.ApiServer
 import com.webbookarchiver.core.llm.ChainEntry
 import com.webbookarchiver.core.llm.Credential
 import com.webbookarchiver.core.llm.RouterConfig
+import com.webbookarchiver.core.llm.RoutingProfiles
+import com.webbookarchiver.core.llm.RoutingStrategy
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
@@ -112,6 +114,11 @@ class AiConfig(context: Context) : RouterConfig {
         prefs.edit().putString("cadena", arr.toString()).apply()
     }
 
+    /** Orden de "auto": por defecto, por capacidad de razonamiento (auto:smart). */
+    override fun strategy(): RoutingStrategy =
+        RoutingStrategy.byId(prefs.getString("estrategia", null)) ?: RoutingStrategy.DEFAULT
+    fun setStrategy(s: RoutingStrategy) = prefs.edit().putString("estrategia", s.id).apply()
+
     override fun preferLocal(): Boolean = prefs.getBoolean("preferirLocal", false)
     fun setPreferLocal(v: Boolean) = prefs.edit().putBoolean("preferirLocal", v).apply()
 
@@ -155,7 +162,10 @@ class AiConfig(context: Context) : RouterConfig {
     fun regenerateToken(): String = ApiServer.newToken().also { putSecret("token", it) }
 
     // ------------------------------------------------------------ archivado
-    var summaryModel: String
-        get() = prefs.getString("modeloResumen", "auto") ?: "auto"
-        set(v) = prefs.edit().putString("modeloResumen", v).apply()
+    /** Modelo de las funciones de lectura (resúmenes, preguntas): perfil preconfigurado "auto:lectura". */
+    var readingModel: String
+        get() = prefs.getString("modeloLectura", null)?.takeIf { it != "auto" } ?: "auto:${RoutingProfiles.READING}"
+        set(v) = prefs.edit().putString("modeloLectura", v).apply()
+
+    val summaryModel: String get() = readingModel
 }
