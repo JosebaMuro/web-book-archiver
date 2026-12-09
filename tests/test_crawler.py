@@ -140,3 +140,23 @@ def test_media_helpers():
     assert decode_data_uri("data:image/png;base64,iVBORw0KGgo=")[1] == "image/png"
     assert decode_data_uri("data:text/plain,hola%20mundo") == (b"hola mundo", "text/plain")
     assert decode_data_uri("data:sin-coma") is None
+
+
+def test_whole_domain_has_no_page_or_depth_limit(site_url, tmp_path):
+    limited = make(site_url + "/", tmp_path / "a", max_pages=1)
+    assert len(limited.crawl()) == 1
+    pending = (tmp_path / "a" / "pending_urls.txt").read_text(encoding="utf-8").splitlines()
+    assert pending[0].startswith("# ") and len(pending) > 1
+    assert limited.pending_urls() and all("\t" not in u for u in limited.pending_urls())
+    whole = make(site_url + "/", tmp_path / "b", max_pages=0, max_depth=-1)
+    pages = whole.crawl()
+    assert {site_url + "/docs/intro.html", site_url + "/docs/avanzado.html"} <= {p["url"] for p in pages}
+    assert whole.pending_urls() == []
+    assert (tmp_path / "b" / "pending_urls.txt").read_text(encoding="utf-8").startswith("# 0 URLs pendientes")
+
+
+def test_cli_whole_domain_flag():
+    from src.cli import build_parser
+    args = build_parser().parse_args(["https://www.wikipedia.org", "--todo-el-dominio"])
+    assert args.whole_domain
+    assert build_parser().parse_args(["https://e.com", "-n", "0"]).max_pages == 0

@@ -58,6 +58,23 @@ class CrawlerTest {
     }
 
     @Test
+    fun wholeDomainHasNoPageOrDepthLimitAndShowsPending() {
+        val progress = mutableListOf<CrawlProgress>()
+        val opts = CrawlOptions(startUrl = site.url + "/", delaySeconds = 0.0)
+        val c1 = Crawler(opts.copy(maxPages = 1), File(tmp, "a"), onProgress = { progress += it })
+        assertEquals(1, StaticFetcher().use { c1.crawl(it) }.size)
+        assertTrue(progress.last().pending.isNotEmpty())
+        assertEquals(c1.pendingUrls(), progress.last().pending)
+        assertTrue(File(tmp, "a/pending_urls.txt").readText().startsWith("# "))
+        val all = mutableListOf<CrawlProgress>()
+        val c2 = Crawler(opts.copy(maxPages = 0, maxDepth = -1), File(tmp, "b"), onProgress = { all += it })
+        val urls = StaticFetcher().use { c2.crawl(it) }.map { it.url }
+        assertTrue(site.url + "/docs/intro.html" in urls && site.url + "/docs/avanzado.html" in urls)
+        assertEquals(0, all.last().maxPages) // 0 = sin límite
+        assertTrue(c2.pendingUrls().isEmpty())
+    }
+
+    @Test
     fun prefixAndDepth() {
         val pages = crawl(site.url + "/docs/intro.html") { it.copy(pathPrefix = "/docs/") }
         assertEquals(listOf(site.url + "/docs/intro.html", site.url + "/docs/avanzado.html"), pages.map { it.url })

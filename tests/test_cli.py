@@ -16,7 +16,7 @@ def test_missing_url_is_usage_error(capsys):
 
 def test_invalid_numbers_rejected():
     with pytest.raises(SystemExit):
-        main(["https://e.com", "-n", "0"])
+        main(["https://e.com", "-n", "-1"])
     with pytest.raises(SystemExit):
         main(["https://e.com", "-d", "-1"])
 

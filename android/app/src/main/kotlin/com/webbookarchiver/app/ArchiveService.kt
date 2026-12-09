@@ -160,8 +160,9 @@ class ArchiveService : Service() {
             log("[i] Carpeta de trabajo: ${dir.absolutePath}")
 
             val c = Crawler(req.options, dir, log = log, onProgress = { p ->
-                ArchiveJob.progress(p.pages, p.maxPages, p.queued, p.currentUrl)
-                updateProgress("${p.pages}/${p.maxPages} páginas · ${p.queued} en cola", p.pages, p.maxPages)
+                ArchiveJob.progress(p.pages, p.maxPages, p.queued, p.currentUrl, p.pending, p.visited)
+                val limit = if (p.maxPages > 0) "/${p.maxPages}" else " (todo el dominio)"
+                updateProgress("${p.pages}$limit páginas · ${p.queued} en cola", p.pages, p.maxPages)
             })
             crawler = c
             val fetcher: Fetcher = if (req.engine == "static") {

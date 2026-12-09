@@ -152,6 +152,17 @@ extracción sin red.
   **cola** corrige el fallo principal de la versión original: al reanudar, la URL inicial
   ya estaba visitada y no se añadía ninguna página nueva. Los estados de la versión 1 se
   migran (las páginas guardadas se vuelven a visitar para reconstruir la cola).
+  Con más de 200 páginas el estado se guarda como mucho cada 15 s (si no, reescribir un
+  JSON enorme tras cada página dominaría el tiempo); al terminar o cortar se guarda siempre.
+- **Todo el dominio**: `max_pages <= 0` y `max_depth < 0` significan sin límite
+  (`sys.maxsize`; en Kotlin `Int.MAX_VALUE`); el registro muestra `[n/∞]`. El ámbito sigue
+  siendo el dominio de la URL inicial (más subdominios con `--subdomains`, más `--prefix`).
+  CLI: `--todo-el-dominio`/`--whole-domain`. Android: casilla «Todo el dominio»
+  (`maxPages = 0`, `maxDepth = -1`).
+- **URLs pendientes**: `pending_urls(limit)` devuelve la cola en orden; `pending_urls.txt`
+  (una URL por línea con su profundidad) se reescribe tras cada página y al terminar. En
+  Android `CrawlProgress.pending` lleva las 300 primeras y `visited` el total, y
+  `MainActivity` las muestra en el panel desplegable «URLs pendientes».
 - Ctrl+C: la página en curso vuelve a la cola, se guarda el estado y se generan los libros
   con lo obtenido.
 

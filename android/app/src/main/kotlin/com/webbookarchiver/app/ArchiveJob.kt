@@ -53,6 +53,11 @@ object ArchiveJob {
         private set
     @Volatile var queued = 0
         private set
+    /** Próximas URLs de la cola del rastreo (las que se ven en «URLs pendientes»). */
+    @Volatile var pendingUrls: List<String> = emptyList()
+        private set
+    @Volatile var visited = 0
+        private set
     @Volatile var status: String = ""
         private set
     @Volatile var lastOutputs: List<OutputFile> = emptyList()
@@ -84,16 +89,22 @@ object ArchiveJob {
         progressPages = 0
         progressMax = maxPages
         queued = 0
+        pendingUrls = emptyList()
+        visited = 0
         lastOutputs = emptyList()
         status = "Iniciando…"
         changed()
     }
 
-    internal fun progress(pages: Int, max: Int, queue: Int, current: String?) {
+    /** [max] = 0: sin límite (todo el dominio). */
+    internal fun progress(pages: Int, max: Int, queue: Int, current: String?, pending: List<String> = emptyList(), visitedCount: Int = 0) {
         progressPages = pages
         progressMax = max
         queued = queue
-        status = if (current != null) "Descargando: $current" else "$pages de $max páginas · $queue en cola"
+        pendingUrls = pending
+        visited = visitedCount
+        val limit = if (max > 0) "de $max " else "(todo el dominio) "
+        status = if (current != null) "Descargando: $current" else "$pages ${limit}páginas · $queue en cola"
         changed()
     }
 

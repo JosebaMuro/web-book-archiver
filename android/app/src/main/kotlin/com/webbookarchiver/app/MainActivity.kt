@@ -39,6 +39,11 @@ class MainActivity : Activity(), ArchiveJob.Listener {
     private lateinit var titleInput: EditText
     private lateinit var maxPagesInput: EditText
     private lateinit var depthInput: EditText
+    private lateinit var wholeDomainCheck: CheckBox
+    private lateinit var pendingButton: Button
+    private lateinit var pendingText: TextView
+    private lateinit var pendingScroll: ScrollView
+    private var showPending = false
     private lateinit var prefixInput: EditText
     private lateinit var delayInput: EditText
     private lateinit var engineSpinner: Spinner
@@ -180,6 +185,9 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         pdfCheck = check("PDF", true)
         graphCheck = check("Grafo de conocimiento", false)
         subdomainsCheck = check("Incluir subdominios", false)
+        wholeDomainCheck = check("Todo el dominio (sin límite de páginas ni de profundidad)", false).apply {
+            setOnCheckedChangeListener { _, on -> maxPagesInput.isEnabled = !on; depthInput.isEnabled = !on }
+        }
         avCheck = check("Descargar audio y vídeo", true)
         robotsCheck = check("Respetar robots.txt", true)
         adsCheck = check("Bloquear peticiones de publicidad", true)
@@ -222,6 +230,21 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             textSize = 11f
             setTextIsSelectable(true)
         }
+        pendingText = TextView(this).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+            setTextIsSelectable(true)
+        }
+        pendingScroll = ScrollView(this).apply {
+            addView(pendingText)
+            setBackgroundColor(0x1430A0FF)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            visibility = View.GONE
+        }
+        pendingButton = Button(this).apply {
+            text = "URLs pendientes"
+            setOnClickListener { showPending = !showPending; refreshPending() }
+        }
         logScroll = ScrollView(this).apply {
             addView(logText)
             setBackgroundColor(0x14808080)
@@ -233,6 +256,11 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         root.addView(label("Título del libro (opcional)"))
         root.addView(titleInput)
         root.addView(row(column(label("Máx. páginas"), maxPagesInput), column(label("Profundidad"), depthInput)))
+        root.addView(wholeDomainCheck)
+        root.addView(TextView(this).apply {
+            text = "Recorre todas las páginas del dominio de la dirección (p. ej. todo www.wikipedia.org; con «Incluir subdominios», también es.wikipedia.org…). En webs grandes puede tardar días y ocupar mucho: puedes detenerlo y reanudarlo cuando quieras."
+            textSize = 12f
+        })
         root.addView(row(column(label("Prefijo de ruta"), prefixInput), column(label("Pausa (s)"), delayInput)))
         root.addView(label("Motor"))
         root.addView(engineSpinner)
@@ -265,6 +293,8 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         root.addView(resultsBox)
         resultsViews += resultsLabel
         resultsViews += resultsBox
+        root.addView(pendingButton)
+        root.addView(pendingScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220)))
         root.addView(label("Registro", bold = true))
         root.addView(logScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(260)))
 
@@ -277,6 +307,21 @@ class MainActivity : Activity(), ArchiveJob.Listener {
 
     private val resultsViews = mutableListOf<View>()
 
+    /** Panel «URLs pendientes»: la cola del rastreo, en el orden en que se visitará. */
+    private fun refreshPending() {
+        val running = ArchiveJob.running
+        val urls = ArchiveJob.pendingUrls
+        val n = ArchiveJob.queued
+        pendingButton.visibility = if (running || n > 0) View.VISIBLE else View.GONE
+        pendingButton.text = (if (showPending) "▾ " else "▸ ") + "URLs pendientes ($n en cola · ${ArchiveJob.visited} visitadas)"
+        pendingScroll.visibility = if (showPending && pendingButton.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        if (pendingScroll.visibility == View.VISIBLE) {
+            pendingText.text = if (urls.isEmpty()) "La cola está vacía."
+            else urls.mapIndexed { i, u -> "${i + 1}. $u" }.joinToString("\n") +
+                if (n > urls.size) "\n… y ${n - urls.size} más (lista completa en pending_urls.txt de la carpeta del libro)" else ""
+        }
+    }
+
     /**
      * Mientras se archiva, la pantalla se queda fija en el progreso y el registro:
      * se ocultan el formulario y los resultados y el registro ocupa el resto.
@@ -287,7 +332,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         val vis = if (on) View.GONE else View.VISIBLE
         formViews.forEach { it.visibility = vis }
         resultsViews.forEach { it.visibility = vis }
-        val h = if (on) maxOf(dp(260), resources.displayMetrics.heightPixels - dp(260)) else dp(260)
+        val h = if (on) maxOf(dp(260), resources.displayMetrics.heightPixels - dp(320)) else dp(260)
         logScroll.layoutParams = logScroll.layoutParams.apply { height = h }
         pageScroll.post {
             if (on) pageScroll.scrollTo(0, 0) else pageScroll.scrollTo(0, 0)
@@ -301,6 +346,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         urlInput.setText(p.getString("url", ""))
         maxPagesInput.setText(p.getString("max", "30"))
         depthInput.setText(p.getString("depth", "4"))
+        wholeDomainCheck.isChecked = p.getBoolean("wholeDomain", false)
         prefixInput.setText(p.getString("prefix", ""))
         delayInput.setText(p.getString("delay", "0.8"))
         engineSpinner.setSelection(if (p.getString("engine", "browser") == "static") 1 else 0)
@@ -350,6 +396,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             .putString("url", urlInput.text.toString())
             .putString("max", maxPagesInput.text.toString())
             .putString("depth", depthInput.text.toString())
+            .putBoolean("wholeDomain", wholeDomainCheck.isChecked)
             .putString("prefix", prefixInput.text.toString())
             .putString("delay", delayInput.text.toString())
             .putString("engine", if (engineSpinner.selectedItemPosition == 1) "static" else "browser")
@@ -393,8 +440,9 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         }
         val options = CrawlOptions(
             startUrl = url,
-            maxPages = maxPagesInput.text.toString().toIntOrNull()?.coerceIn(1, 5000) ?: 30,
-            maxDepth = depthInput.text.toString().toIntOrNull()?.coerceIn(0, 50) ?: 4,
+            // Todo el dominio: 0 páginas y profundidad -1 = sin límite.
+            maxPages = if (wholeDomainCheck.isChecked) 0 else maxPagesInput.text.toString().toIntOrNull()?.coerceIn(1, 100_000) ?: 30,
+            maxDepth = if (wholeDomainCheck.isChecked) -1 else depthInput.text.toString().toIntOrNull()?.coerceIn(0, 100) ?: 4,
             delaySeconds = delayInput.text.toString().replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 60.0) ?: 0.8,
             pathPrefix = prefixInput.text.toString().trim().ifEmpty { null },
             allowSubdomains = subdomainsCheck.isChecked,
@@ -652,8 +700,11 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         setMonitorMode(running)
         startButton.isEnabled = !running
         stopButton.isEnabled = running
+        // Sin límite (todo el dominio) la barra no tiene final: se muestra en movimiento.
+        progressBar.isIndeterminate = running && ArchiveJob.progressMax == 0
         progressBar.max = maxOf(1, ArchiveJob.progressMax)
         progressBar.progress = ArchiveJob.progressPages
+        refreshPending()
         progressBar.visibility = if (running || ArchiveJob.progressPages > 0) View.VISIBLE else View.INVISIBLE
         statusText.text = ArchiveJob.status
 

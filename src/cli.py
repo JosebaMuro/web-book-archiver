@@ -78,8 +78,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("url", nargs="?", help="URL inicial del dominio o sección (ej. https://ejemplo.com/docs)")
     parser.add_argument("-o", "--output", default="salida_archivo", help="Directorio de salida (por defecto: salida_archivo)")
-    parser.add_argument("-n", "--max-pages", type=_positive_int, default=25, help="Número máximo de páginas (25)")
-    parser.add_argument("--max-depth", type=_non_negative_int, default=4, help="Profundidad máxima de enlaces (4)")
+    parser.add_argument("-n", "--max-pages", type=_non_negative_int, default=25,
+                        help="Número máximo de páginas (25; 0 = sin límite)")
+    parser.add_argument("--max-depth", type=int, default=4,
+                        help="Profundidad máxima de enlaces (4; -1 = sin límite)")
+    parser.add_argument("--whole-domain", "--todo-el-dominio", dest="whole_domain", action="store_true",
+                        help="Recorre todo el dominio de la URL: sin límite de páginas ni de profundidad "
+                             "(equivale a -n 0 --max-depth -1). Se puede detener con Ctrl+C y reanudar.")
     parser.add_argument("-d", "--delay", type=_non_negative_float, default=0.8, help="Pausa entre páginas en segundos (0.8)")
     parser.add_argument("--timeout", type=_positive_int, default=25000, help="Timeout por página en ms (25000)")
     parser.add_argument("--prefix", default=None, help="Limitar rastreo a una ruta (ej. /docs/)")
@@ -173,8 +178,8 @@ def main(argv: list[str] | None = None) -> int:
             crawler = UniversalDomainCrawler(
                 start_url=start_url,
                 output_dir=out_dir,
-                max_pages=args.max_pages,
-                max_depth=args.max_depth,
+                max_pages=0 if args.whole_domain else args.max_pages,
+                max_depth=-1 if args.whole_domain else args.max_depth,
                 delay=args.delay,
                 timeout_ms=args.timeout,
                 path_prefix=args.prefix,

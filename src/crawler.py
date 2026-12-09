@@ -7,6 +7,7 @@ import binascii
 import hashlib
 import json
 import os
+import sys
 import tempfile
 import time
 import urllib.robotparser
@@ -153,8 +154,13 @@ class UniversalDomainCrawler:
         self.state_file = self.output_dir / "crawl_state.json"
         self.media_dir.mkdir(parents=True, exist_ok=True)
 
-        self.max_pages = max(1, int(max_pages))
-        self.max_depth = max(0, int(max_depth))
+        # 0 páginas = sin límite; profundidad negativa = sin límite. Con los dos, se
+        # recorre todo el dominio (el de la URL inicial, más subdominios si se permiten).
+        self.unlimited_pages = int(max_pages) <= 0
+        self.max_pages = sys.maxsize if self.unlimited_pages else int(max_pages)
+        self.max_depth = sys.maxsize if int(max_depth) < 0 else int(max_depth)
+        self.pending_file = self.output_dir / "pending_urls.txt"
+        self._last_save = 0.0
         self.delay = max(0.0, float(delay))
         self.timeout_ms = int(timeout_ms)
         self.block_ad_requests = block_ad_requests
@@ -240,7 +246,39 @@ class UniversalDomainCrawler:
     # ------------------------------------------------------------------ #
     # Persistencia
     # ------------------------------------------------------------------ #
+    def _limit_label(self) -> str:
+        return "∞" if self.unlimited_pages else str(self.max_pages)
+
+    def pending_urls(self, limit: int | None = None) -> list[str]:
+        """URLs que quedan en la cola, en el orden en que se visitarán."""
+        out = []
+        for u, _ in self.queue:
+            if limit is not None and len(out) >= limit:
+                break
+            if u not in self.visited:
+                out.append(u)
+        return out
+
+    def _write_pending(self) -> None:
+        """pending_urls.txt: la cola actual (profundidad y URL), para seguir el proceso."""
+        try:
+            lines = [f"{d}\t{u}" for u, d in self.queue if u not in self.visited]
+            self.pending_file.write_text(
+                f"# {len(lines)} URLs pendientes · {len(self.pages)} páginas guardadas · {len(self.visited)} visitadas\n"
+                + "\n".join(lines) + ("\n" if lines else ""),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+
+    def _save_state_throttled(self) -> None:
+        """En rastreos largos, el estado (que crece con cada página) se guarda como mucho cada 15 s."""
+        interval = 15.0 if len(self.pages) > 200 else 0.0
+        if time.monotonic() - self._last_save >= interval:
+            self._save_state()
+
     def _save_state(self) -> None:
+        self._last_save = time.monotonic()
         payload = {
             "version": STATE_VERSION,
             "start_url": self.start_url,
@@ -387,7 +425,8 @@ class UniversalDomainCrawler:
         self.log(f"[i] Motor: {'Chromium (Playwright)' if fetcher.name == 'browser' else 'estático (urllib)'}")
         attempts = 0
         in_progress: tuple[str, int] | None = None
-        max_attempts = self.max_pages * 10  # evita bucles infinitos en webs sin contenido
+        # Evita bucles infinitos en webs sin contenido (sin límite si se recorre todo el dominio).
+        max_attempts = sys.maxsize if self.unlimited_pages else self.max_pages * 10
         try:
             while self.queue and len(self.pages) < self.max_pages and attempts < max_attempts:
                 current_url, depth = self.queue.popleft()
@@ -406,7 +445,7 @@ class UniversalDomainCrawler:
                 if result.html is None:
                     self.log(f"[!] No se pudo obtener {current_url}: {result.error}")
                     in_progress = None
-                    self._save_state()
+                    self._save_state_throttled()
                     time.sleep(self.delay)
                     continue
 
@@ -444,7 +483,7 @@ class UniversalDomainCrawler:
                             "blocks": extracted.blocks,
                             "links": extracted.links,
                         })
-                        self.log(f"[{len(self.pages)}/{self.max_pages}] (prof. {depth}) {page_url}")
+                        self.log(f"[{len(self.pages)}/{self._limit_label()}] (prof. {depth}) {page_url} · {len(self.queue)} en cola")
                 else:
                     self.log(f"[-] Sin contenido editorial: {page_url}")
 
@@ -455,7 +494,8 @@ class UniversalDomainCrawler:
                             self.queue.append((link, depth + 1))
 
                 in_progress = None
-                self._save_state()
+                self._save_state_throttled()
+                self._write_pending()
                 if self.queue and len(self.pages) < self.max_pages:
                     time.sleep(self.delay)
         except KeyboardInterrupt:
@@ -468,6 +508,7 @@ class UniversalDomainCrawler:
         finally:
             try:
                 self._save_state()
+                self._write_pending()
             finally:
                 fetcher.__exit__(None, None, None)
 

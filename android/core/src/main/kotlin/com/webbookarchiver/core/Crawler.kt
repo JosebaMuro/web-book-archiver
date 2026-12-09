@@ -9,7 +9,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Opciones del rastreo (las mismas que la versión de escritorio). */
 data class CrawlOptions(
     val startUrl: String,
+    /** 0 = sin límite de páginas. */
     val maxPages: Int = 30,
+    /** Negativo = sin límite de profundidad. Con los dos sin límite se recorre todo el dominio. */
     val maxDepth: Int = 4,
     val delaySeconds: Double = 0.8,
     val pathPrefix: String? = null,
@@ -25,7 +27,16 @@ data class CrawlOptions(
 )
 
 /** Progreso que la interfaz muestra mientras se rastrea. */
-data class CrawlProgress(val pages: Int, val maxPages: Int, val queued: Int, val currentUrl: String?)
+data class CrawlProgress(
+    val pages: Int,
+    /** 0 = sin límite (todo el dominio). */
+    val maxPages: Int,
+    val queued: Int,
+    val currentUrl: String?,
+    /** Próximas URLs de la cola, en orden (las primeras [Crawler.PENDING_SHOWN]). */
+    val pending: List<String> = emptyList(),
+    val visited: Int = 0,
+)
 
 /**
  * Orquestación del rastreo: cola BFS, alcance, robots.txt, medios y reanudación.
@@ -43,6 +54,9 @@ class Crawler(
     companion object {
         const val STATE_VERSION = 2
         const val STATE_FILE = "crawl_state.json"
+        const val PENDING_FILE = "pending_urls.txt"
+        /** URLs pendientes que se pasan a la interfaz en cada aviso de progreso. */
+        const val PENDING_SHOWN = 300
     }
 
     val startUrl: String = Urls.normalize(Urls.ensureScheme(options.startUrl))
@@ -50,8 +64,12 @@ class Crawler(
     private var baseHost: String
     private var rootDomain: String
     private val pathPrefix = Urls.normalizePrefix(options.pathPrefix)
-    private val maxPages = maxOf(1, options.maxPages)
-    private val maxDepth = maxOf(0, options.maxDepth)
+    private val unlimitedPages = options.maxPages <= 0
+    private val maxPages = if (unlimitedPages) Int.MAX_VALUE else options.maxPages
+    private val maxDepth = if (options.maxDepth < 0) Int.MAX_VALUE else options.maxDepth
+    private val limitLabel = if (unlimitedPages) "∞" else maxPages.toString()
+    private val shownMax = if (unlimitedPages) 0 else maxPages
+    private var lastSave = 0L
     private val delayMs = (maxOf(0.0, options.delaySeconds) * 1000).toLong()
     private val maxMediaBytes = options.maxMediaMb?.takeIf { it > 0 }?.let { (it * 1024 * 1024).toLong() }
 
@@ -125,6 +143,7 @@ class Crawler(
 
     // ------------------------------------------------------------- persistencia
     private fun saveState() {
+        lastSave = System.currentTimeMillis()
         val payload = JSONObject()
             .put("version", STATE_VERSION)
             .put("start_url", startUrl)
@@ -248,6 +267,32 @@ class Crawler(
         return result
     }
 
+    /** URLs que quedan en la cola, en el orden en que se visitarán. */
+    fun pendingUrls(limit: Int = Int.MAX_VALUE): List<String> =
+        queue.asSequence().map { it.first }.filter { it !in visited }.take(limit).toList()
+
+    private fun progress(current: String?) =
+        onProgress(CrawlProgress(pages.size, shownMax, queue.size, current, pendingUrls(PENDING_SHOWN), visited.size))
+
+    /** pending_urls.txt: la cola actual (profundidad y URL), como en la versión de escritorio. */
+    private fun writePending() {
+        try {
+            val lines = queue.filter { it.first !in visited }.map { "${it.second}\t${it.first}" }
+            File(outputDir, PENDING_FILE).writeText(
+                "# ${lines.size} URLs pendientes · ${pages.size} páginas guardadas · ${visited.size} visitadas\n" +
+                    lines.joinToString("\n") + if (lines.isNotEmpty()) "\n" else "",
+                Charsets.UTF_8,
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    /** En rastreos largos el estado (que crece con cada página) se guarda como mucho cada 15 s. */
+    private fun saveStateThrottled() {
+        val interval = if (pages.size > 200) 15_000L else 0L
+        if (System.currentTimeMillis() - lastSave >= interval) saveState()
+    }
+
     fun crawl(fetcher: Fetcher): List<Page> {
         if (queue.isEmpty() && (startUrl !in visited || pages.isEmpty())) {
             visited.remove(startUrl)
@@ -262,7 +307,8 @@ class Crawler(
 
         var attempts = 0
         var inProgress: Pair<String, Int>? = null
-        val maxAttempts = maxPages * 10 // evita bucles infinitos en webs sin contenido
+        // Evita bucles infinitos en webs sin contenido (sin límite si se recorre todo el dominio).
+        val maxAttempts = if (unlimitedPages) Int.MAX_VALUE else maxPages * 10
         try {
             while (queue.isNotEmpty() && pages.size < maxPages && attempts < maxAttempts) {
                 if (cancelled.get()) throw InterruptedException()
@@ -270,7 +316,7 @@ class Crawler(
                 if (currentUrl in visited) continue
                 visited += currentUrl
                 inProgress = currentUrl to depth
-                onProgress(CrawlProgress(pages.size, maxPages, queue.size, currentUrl))
+                progress(currentUrl)
 
                 if (!robotsAllows(fetcher, currentUrl)) {
                     log("[-] Bloqueada por robots.txt: $currentUrl")
@@ -284,7 +330,7 @@ class Crawler(
                 if (result.html == null) {
                     log("[!] No se pudo obtener $currentUrl: ${result.error}")
                     inProgress = null
-                    saveState()
+                    saveStateThrottled()
                     sleepInterruptibly(delayMs)
                     continue
                 }
@@ -317,7 +363,7 @@ class Crawler(
                     } else {
                         contentHashes += digest
                         pages += Page(pageUrl, depth, extracted.title, extracted.blocks, extracted.links)
-                        log("[${pages.size}/$maxPages] (prof. $depth) $pageUrl")
+                        log("[${pages.size}/$limitLabel] (prof. $depth) $pageUrl · ${queue.size} en cola")
                     }
                 } else {
                     log("[-] Sin contenido editorial: $pageUrl")
@@ -333,8 +379,9 @@ class Crawler(
                 }
 
                 inProgress = null
-                saveState()
-                onProgress(CrawlProgress(pages.size, maxPages, queue.size, null))
+                saveStateThrottled()
+                writePending()
+                progress(null)
                 if (queue.isNotEmpty() && pages.size < maxPages) sleepInterruptibly(delayMs)
             }
         } catch (_: InterruptedException) {
@@ -347,8 +394,9 @@ class Crawler(
             log("[!] Detenido por el usuario. Se guarda el progreso.")
         } finally {
             saveState()
+            writePending()
         }
-        onProgress(CrawlProgress(pages.size, maxPages, queue.size, null))
+        progress(null)
         return pages
     }
 }

@@ -138,8 +138,9 @@ Mientras trabaja, el programa muestra una línea por página:
 |---|---|---|
 | `url` | URL inicial del sitio web a capturar. | (obligatorio) |
 | `-o`, `--output` | Carpeta donde se guardan los resultados. | `salida_archivo` |
-| `-n`, `--max-pages` | Número máximo de páginas con contenido. | `25` |
-| `--max-depth` | Profundidad máxima de enlaces desde la página inicial (0 = solo la inicial). | `4` |
+| `-n`, `--max-pages` | Número máximo de páginas con contenido (`0` = sin límite). | `25` |
+| `--max-depth` | Profundidad máxima de enlaces desde la página inicial (0 = solo la inicial, `-1` = sin límite). | `4` |
+| `--todo-el-dominio`, `--whole-domain` | Recorre todo el dominio de la URL inicial, sin límite de páginas ni de profundidad (igual que `-n 0 --max-depth -1`). Los subdominios solo con `--subdomains`. | desactivado |
 | `-d`, `--delay` | Pausa en segundos entre páginas (evita saturar o ser bloqueado). | `0.8` |
 | `--timeout` | Tiempo máximo de espera por página, en milisegundos. | `25000` |
 | `--prefix` | Restringe el rastreo a una subruta (ej. `/docs/`). | sin restricción |
@@ -200,6 +201,12 @@ Puedes aumentar `-n` para ampliar un archivo ya hecho:
 
 ```bash
 web-book-archiver https://miblog.es -o ./libros_blog -n 100
+```
+
+Recorrer un dominio entero (se puede cortar con Ctrl+C y reanudar después):
+
+```bash
+web-book-archiver https://www.wikipedia.org --todo-el-dominio -o ./wikipedia
 ```
 
 Si pulsas **Ctrl+C**, el progreso se guarda y se generan los libros con lo obtenido.
@@ -311,6 +318,17 @@ El archivado sigue en segundo plano aunque cambies de app o apagues la pantalla;
 notificación muestra el progreso y tiene un botón **Detener**. Si lo detienes (o se
 corta), vuelve a pulsar **Archivar** con la misma dirección y la opción «Reanudar»
 marcada: continúa donde se quedó.
+
+**Todo el dominio**: marca la casilla «Todo el dominio» para que el límite sea el propio
+dominio de la dirección (por ejemplo, `www.wikipedia.org`): se recorre entero, sin límite
+de páginas ni de profundidad. Los subdominios solo entran con «Incluir subdominios».
+En sitios grandes puede tardar días y ocupar mucho espacio: puedes detenerlo cuando
+quieras y reanudarlo; los libros se generan con lo archivado hasta ese momento.
+
+**URLs pendientes**: durante el archivado, el botón «URLs pendientes» despliega las
+siguientes direcciones de la cola (las 300 primeras, numeradas) con el total en cola y
+visitadas. La lista completa se guarda en `pending_urls.txt`, en la carpeta del libro
+(en escritorio también, junto a `crawl_state.json`).
 
 Opciones de la lista:
 
