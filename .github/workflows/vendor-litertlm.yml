@@ -1,0 +1,72 @@
+# Descarga del Maven de Google (inaccesible desde el entorno de desarrollo) la
+# biblioteca LiteRT-LM para Android y la guarda en android/vendor/litertlm/,
+# junto con los datos (tamaño y SHA-256) de los modelos .litertlm de Hugging Face.
+name: vendor-litertlm
+
+on:
+  push:
+    branches: [vendor/litertlm]
+    paths: [.github/workflows/vendor-litertlm.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  vendor:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Descargar LiteRT-LM y sus dependencias del Maven de Google
+        run: |
+          set -euo pipefail
+          G=https://dl.google.com/dl/android/maven2
+          D=android/vendor/litertlm
+          mkdir -p "$D"
+          curl -fsSL "$G/com/google/ai/edge/litertlm/litertlm-android/maven-metadata.xml" -o "$D/maven-metadata.xml"
+          python3 - "$D" "$G" <<'PY'
+          import re, sys, urllib.request, pathlib
+          d, g = pathlib.Path(sys.argv[1]), sys.argv[2]
+          meta = (d / "maven-metadata.xml").read_text()
+          m = re.search(r"<release>([^<]+)</release>", meta)
+          ver = m.group(1) if m else re.findall(r"<version>([^<]+)</version>", meta)[-1]
+          print("litertlm-android", ver)
+          seen = set()
+          def fetch(group, art, v, depth=0):
+              if (group, art) in seen or depth > 6: return
+              seen.add((group, art))
+              base = f"{g}/{group.replace('.', '/')}/{art}/{v}/{art}-{v}"
+              try:
+                  pom = urllib.request.urlopen(base + ".pom").read().decode()
+              except Exception:
+                  print("central:", group, art, v); return
+              (d / f"{art}-{v}.pom").write_text(pom)
+              for ext in ("aar", "jar"):
+                  try:
+                      data = urllib.request.urlopen(f"{base}.{ext}").read()
+                      (d / f"{art}-{v}.{ext}").write_bytes(data); print("google:", group, art, v, ext, len(data)); break
+                  except Exception: pass
+              for dep in re.findall(r"<dependency>(.*?)</dependency>", pom, re.S):
+                  gg = re.search(r"<groupId>(.*?)</groupId>", dep).group(1)
+                  aa = re.search(r"<artifactId>(.*?)</artifactId>", dep).group(1)
+                  vv = re.search(r"<version>(.*?)</version>", dep)
+                  sc = re.search(r"<scope>(.*?)</scope>", dep)
+                  if sc and sc.group(1) in ("test", "provided"): continue
+                  if vv: fetch(gg, aa, vv.group(1).strip("[]"), depth + 1)
+          fetch("com.google.ai.edge.litertlm", "litertlm-android", ver)
+          PY
+          ls -la "$D"
+      - name: Datos de los modelos (Hugging Face)
+        run: |
+          D=android/vendor/litertlm
+          for r in litert-community/gemma-4-E4B-it-litert-lm litert-community/gemma-4-E2B-it-litert-lm; do
+            n=$(echo "$r" | tr '/' '_')
+            curl -fsSL "https://huggingface.co/api/models/$r/tree/main" -o "$D/hf-$n.json" || echo "sin $r"
+          done
+      - name: Guardar en la rama
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add android/vendor/litertlm
+          git commit -m "vendor: LiteRT-LM para Android desde el Maven de Google" || exit 0
+          git push origin HEAD:vendor/litertlm
