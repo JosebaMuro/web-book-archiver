@@ -24,7 +24,7 @@ python main.py https://ejemplo.com -n 20
 
 Pruebas: `pip install -r requirements-dev.txt && python -m pytest -q`
 
-**Android:** instala `web-book-archiver-1.5.0-android.apk` (Android 8.0+), con IA local, API FreeLLMAPI integrada y lectura con IA. Código en
+**Android:** instala `web-book-archiver-1.6.0-android.apk` (Android 8.0+), con IA local, API FreeLLMAPI integrada y lectura con IA. Código en
 [`android/`](android/), compilación con `android/tools/build_apk.sh`.
 
 ## Documentación

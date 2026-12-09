@@ -6,6 +6,7 @@ callback, lo que permite probarla sin navegador ni conexión.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 from urllib.parse import urljoin
@@ -178,6 +179,39 @@ def _img_src(el: Tag) -> str | None:
     return None
 
 
+# Clases de imágenes decorativas (iconos de lista, avatares, emojis).
+_ICON_IMG_CLASS_RE = re.compile(r"(?:^|[\s_-])(icon|icons|sideicon|favicon|emoji|avatar|bullet)(?:[\s_-]|$)", re.I)
+
+
+def _dim(el: Tag, attr: str) -> float | None:
+    try:
+        return float(str(el.get(attr)).strip().rstrip("px"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _image_role(el: Tag) -> tuple[str, str]:
+    """Papel de una imagen en la página: ("icon", "") se descarta; ("thumb",
+    pie) es una miniatura de una tarjeta o galería enlazada y se pinta pequeña;
+    ("content", "") es una imagen normal."""
+    cls = el.get("class")
+    cls_str = " ".join(cls) if isinstance(cls, list) else str(cls or "")
+    if _ICON_IMG_CLASS_RE.search(cls_str) or _ICON_IMG_CLASS_RE.search(str(el.get("id") or "")):
+        return "icon", ""
+    w, h = _dim(el, "width"), _dim(el, "height")
+    if (w is not None and w <= 24) or (h is not None and h <= 24):
+        return "icon", ""
+    link = el.find_parent("a")
+    if link is not None:
+        caption = element_text(link)
+        if is_meaningful(caption):
+            # Icono al lado del texto de un elemento de lista o menú: decorativo.
+            if link.find_parent(["li", "nav", "td"]) is not None:
+                return "icon", ""
+            return "thumb", caption
+    return "content", ""
+
+
 def _is_tracking_pixel(el: Tag) -> bool:
     w, h = el.get("width"), el.get("height")
     try:
@@ -229,6 +263,8 @@ def extract_content(
     container = soup.find("main") or soup.find("article") or soup.body or soup
     wrap_loose_text(soup, container)
     blocks: list[dict] = []
+    # id del <a> que contiene cada bloque de texto (para unir tarjeta y miniatura).
+    block_link: dict[int, int] = {}
     seen_media: set[str] = set()
     title_heading_skipped = False
 
@@ -250,6 +286,9 @@ def extract_content(
                 title_heading_skipped = True
                 continue
             blocks.append({"type": "heading", "level": HEADING_LEVEL[name], "text": txt})
+            link = el.find_parent("a")
+            if link is not None:
+                block_link[len(blocks) - 1] = id(link)
 
         elif name == "li":
             txt = _own_list_item_text(el)
@@ -262,6 +301,9 @@ def extract_content(
             for txt in element_paragraphs(el):
                 if len(txt) > 1:
                     blocks.append({"type": "text", "tag": name, "text": txt})
+                    link = el.find_parent("a")
+                    if link is not None:
+                        block_link[len(blocks) - 1] = id(link)
 
         elif name == "pre":
             code_txt = _code_text(el)
@@ -276,6 +318,9 @@ def extract_content(
         elif name == "img":
             if _is_tracking_pixel(el):
                 continue
+            role, caption = _image_role(el)
+            if role == "icon":
+                continue
             src = _img_src(el)
             if not src:
                 continue
@@ -285,12 +330,22 @@ def extract_content(
             seen_media.add(abs_src)
             local_path = download(abs_src, "image")
             if local_path:
-                blocks.append({
+                block = {
                     "type": "image",
                     "path": local_path,
                     "alt": clean_text(str(el.get("alt", ""))),
                     "url": abs_src if not abs_src.startswith("data:") else "",
-                })
+                }
+                if role == "thumb":
+                    # El texto de la tarjeta pasa a ser el pie de la miniatura
+                    # (y se quita el bloque que lo repetía justo antes).
+                    block["thumb"] = True
+                    block["alt"] = caption
+                    link_id = id(el.find_parent("a"))
+                    while blocks and block_link.get(len(blocks) - 1) == link_id:
+                        block_link.pop(len(blocks) - 1)
+                        blocks.pop()
+                blocks.append(block)
 
         elif name in ("audio", "video"):
             src = el.get("src")

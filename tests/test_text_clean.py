@@ -80,3 +80,35 @@ def test_tidy_blocks_drops_trailing_heading_only():
     blocks = [{"type": "heading", "level": "h2", "text": "A"}, {"type": "text", "tag": "p", "text": "x y"},
               {"type": "heading", "level": "h2", "text": "B"}]
     assert [b["text"] for b in tidy_blocks(blocks)] == ["A", "x y"]
+
+
+def _extract_media(html):
+    n = []
+    return extract_content(html, "https://e.com/p", lambda u, k: (n.append(u) or f"media/i{len(n)}.png"),
+                           lambda u: True)
+
+
+def test_icon_font_ligatures_are_removed():
+    html = """<main><ul><li><a href="/b">Border <i class="material-icons">expand_more</i></a>
+      Border stitches decorate.</li></ul><p>Ir <span class="fa fa-arrow">arrow_forward</span></p></main>"""
+    texts = _texts(_extract(html))
+    assert texts == ["Border Border stitches decorate.", "Ir"]
+
+
+def test_list_icons_are_dropped_and_cards_become_thumbnails():
+    html = """<main>
+      <ul><li><a href="/s/1"><img src="/i/a_white.png" class="sideicon">Algerian eye</a></li>
+          <li><a href="/s/2"><img src="/i/b.png">Back stitch</a></li></ul>
+      <div class="wall">
+        <a href="/s/1"><h3><span>A</span><span>l</span>gerian eye</h3><img src="/i/a.png" class="stitchicon_large"></a>
+        <a href="/s/2"><h3>Back stitch</h3><img src="/i/b2.png"></a>
+      </div>
+      <p><img src="/foto.jpg" alt="Foto"></p></main>"""
+    page = _extract_media(html)
+    imgs = [b for b in page.blocks if b["type"] == "image"]
+    assert [(b.get("thumb", False), b["alt"]) for b in imgs] == [
+        (True, "Algerian eye"), (True, "Back stitch"), (False, "Foto")]
+    # El título de cada tarjeta no se repite: ya es el pie de la miniatura.
+    assert [b["text"] for b in page.blocks if b["type"] == "heading"] == []
+    html_out = render_page_html({"url": "u", "title": "T", "blocks": page.blocks})
+    assert html_out.count('class="gallery"') == 1 and html_out.count('class="thumb"') == 2

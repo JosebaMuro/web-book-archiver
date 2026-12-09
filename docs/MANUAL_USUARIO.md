@@ -1,6 +1,6 @@
 # Manual de Usuario — Web Book Archiver
 
-Versión 1.1.0
+Versión 1.6.0
 
 ## 1. ¿Qué hace esta herramienta?
 
@@ -30,13 +30,13 @@ necesarias: **no hace falta instalar Python**.
 
 | Sistema | Paquete | Cómo instalar |
 |---|---|---|
-| Windows 10/11 (64 bits) | `web-book-archiver-1.1.0-win64.msi` | Doble clic y seguir el asistente. Después abre «Web Book Archiver (consola)» desde el menú Inicio. |
-| Windows (portable) | `web-book-archiver-1.1.0-win64.exe` | Un solo fichero, sin instalación: se ejecuta desde una consola (`cmd` o PowerShell). |
-| Windows (portable, carpeta) | `web-book-archiver-1.1.0-win64-portable.zip` | Descomprimir y ejecutar `web-book-archiver.exe` desde una consola. Arranca más rápido que el `.exe` único. |
-| Debian / Ubuntu / Mint | `web-book-archiver_1.1.0_amd64.deb` | `sudo apt install ./web-book-archiver_1.1.0_amd64.deb` |
-| Cualquier Linux (AppImage) | `web-book-archiver-1.1.0-x86_64.AppImage` | `chmod +x` y ejecutar. No instala nada. |
-| Cualquier Linux (instalador) | `web-book-archiver-1.1.0-linux-x86_64.run` | `sh web-book-archiver-1.1.0-linux-x86_64.run` |
-| Desde el código fuente | `web-book-archiver-1.1.0-src.zip` | Ver apartado 2.3. |
+| Windows 10/11 (64 bits) | `web-book-archiver-1.6.0-win64.msi` | Doble clic y seguir el asistente. Después abre «Web Book Archiver (consola)» desde el menú Inicio. |
+| Windows (portable) | `web-book-archiver-1.6.0-win64.exe` | Un solo fichero, sin instalación: se ejecuta desde una consola (`cmd` o PowerShell). |
+| Windows (portable, carpeta) | `web-book-archiver-1.6.0-win64-portable.zip` | Descomprimir y ejecutar `web-book-archiver.exe` desde una consola. Arranca más rápido que el `.exe` único. |
+| Debian / Ubuntu / Mint | `web-book-archiver_1.6.0_amd64.deb` | `sudo apt install ./web-book-archiver_1.6.0_amd64.deb` |
+| Cualquier Linux (AppImage) | `web-book-archiver-1.6.0-x86_64.AppImage` | `chmod +x` y ejecutar. No instala nada. |
+| Cualquier Linux (instalador) | `web-book-archiver-1.6.0-linux-x86_64.run` | `sh web-book-archiver-1.6.0-linux-x86_64.run` |
+| Desde el código fuente | `web-book-archiver-1.6.0-src.zip` | Ver apartado 2.3. |
 
 Los paquetes Linux funcionan en distribuciones con glibc 2.35 o superior
 (Ubuntu 22.04+, Debian 12+, Fedora 36+, Linux Mint 21+…).
@@ -63,7 +63,7 @@ documentación y webs clásicas).
 
 - **MSI**: Panel de control → Aplicaciones → Web Book Archiver → Desinstalar.
 - **.deb**: `sudo apt remove web-book-archiver`
-- **.run**: `sh web-book-archiver-1.1.0-linux-x86_64.run -- --uninstall`
+- **.run**: `sh web-book-archiver-1.6.0-linux-x86_64.run -- --uninstall`
 - **AppImage / .exe portable / zip**: borrar el fichero o la carpeta.
 - El Chromium descargado está en `~/.cache/ms-playwright` (Linux) o
   `%LOCALAPPDATA%\ms-playwright` (Windows); puedes borrar esa carpeta.
@@ -75,7 +75,7 @@ Requiere **Python 3.10 o superior**.
 **Linux / macOS**
 
 ```bash
-unzip web-book-archiver-1.1.0-src.zip && cd web-book-archiver-1.1.0
+unzip web-book-archiver-1.6.0-src.zip && cd web-book-archiver-1.6.0
 ./scripts/install.sh
 source .venv/bin/activate
 python main.py https://ejemplo.com
@@ -244,7 +244,7 @@ web-book-archiver https://ejemplo.com --browser-path "C:\Program Files\Google\Ch
 
 ## 7. Android (app nativa)
 
-Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.5.0-android.apk`
+Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.6.0-android.apk`
 (carpeta `paquetes/`). Hace lo mismo que la versión de escritorio, con una pantalla
 táctil en lugar de la línea de comandos. Desde la 1.2.0 incluye además **inteligencia
 artificial propia** (ver 7.6) y desde la 1.3.0 un **navegador integrado mejorado** con
@@ -253,7 +253,11 @@ predeterminada para leer y comprender** los libros, con los modelos ordenados po
 razonamiento (ver 7.6, «Lectura y comprensión»). La 1.5.0 **limpia mejor el texto**: los
 documentos ya no tienen párrafos vacíos, espacios dobles ni espacios antes de comas o
 puntos; recupera el texto escrito sin párrafos (foros y blogs antiguos) y la IA recibe
-el texto ordenado por secciones, con listas, tablas y pies de imagen.
+el texto ordenado por secciones, con listas, tablas y pies de imagen. La 1.6.0 (también
+en escritorio) **elimina los huecos en blanco del PDF**: los iconos de las listas y de los
+menús ya no se copian, las miniaturas de las galerías se ponen en rejilla con su nombre
+debajo, desaparecen los textos de iconos como «navigate_next» o «expand_more» y cada
+capítulo empieza en una página nueva.
 
 **Requisitos:** Android 8.0 o superior y el «WebView del sistema Android» actualizado
 (viene de serie y se actualiza desde Google Play). El APK pesa unos 17 MB (el motor de

@@ -1,6 +1,6 @@
 # Documentación Técnica — Web Book Archiver
 
-Versión 1.1.0
+Versión 1.6.0
 
 ## 1. Arquitectura del sistema
 
@@ -197,14 +197,14 @@ Variable `WBA_BROWSER_PATH`: Chromium alternativo para las pruebas y la CLI.
 
 | Paquete | Cómo se construye | Probado en |
 |---|---|---|
-| `web-book-archiver-1.1.0-src.zip` | `git archive` | — |
-| `web-book-archiver_1.1.0_amd64.deb` | `packaging/linux/build_linux.sh` (PyInstaller + `dpkg-deb`) | Ubuntu 24.04 limpio: instalar, generar EPUB/PDF, desinstalar |
-| `web-book-archiver-1.1.0-x86_64.AppImage` | ídem (`appimagetool` + runtime type2) | Debian 12 mínimo (sin fuentes) |
-| `web-book-archiver-1.1.0-linux-x86_64.run` | ídem (`makeself`) | Fedora 40, usuario sin privilegios; desinstalación |
-| `web-book-archiver-1.1.0-linux-x86_64.tar.gz` | ídem | — |
-| `web-book-archiver-1.1.0-win64.exe` (un solo fichero) | PyInstaller bajo Wine (`packaging/windows/build_windows_wine.sh`) | Wine 9 |
-| `web-book-archiver-1.1.0-win64.msi` | `wixl` (msitools) sobre la carpeta de PyInstaller | Wine: instalación silenciosa, uso y desinstalación |
-| `web-book-archiver-1.1.0-win64-portable.zip` | carpeta de PyInstaller | Wine |
+| `web-book-archiver-1.6.0-src.zip` | `git archive` | — |
+| `web-book-archiver_1.6.0_amd64.deb` | `packaging/linux/build_linux.sh` (PyInstaller + `dpkg-deb`) | Ubuntu 24.04 limpio: instalar, generar EPUB/PDF, desinstalar |
+| `web-book-archiver-1.6.0-x86_64.AppImage` | ídem (`appimagetool` + runtime type2) | Debian 12 mínimo (sin fuentes) |
+| `web-book-archiver-1.6.0-linux-x86_64.run` | ídem (`makeself`) | Fedora 40, usuario sin privilegios; desinstalación |
+| `web-book-archiver-1.6.0-linux-x86_64.tar.gz` | ídem | — |
+| `web-book-archiver-1.6.0-win64.exe` (un solo fichero) | PyInstaller bajo Wine (`packaging/windows/build_windows_wine.sh`) | Wine 9 |
+| `web-book-archiver-1.6.0-win64.msi` | `wixl` (msitools) sobre la carpeta de PyInstaller | Wine: instalación silenciosa, uso y desinstalación |
+| `web-book-archiver-1.6.0-win64-portable.zip` | carpeta de PyInstaller | Wine |
 
 Los binarios Linux se compilan en Ubuntu 22.04, por lo que requieren **glibc ≥ 2.35**.
 Incluyen Python, todas las librerías, Pango/HarfBuzz/fontconfig y fuentes DejaVu
@@ -236,11 +236,11 @@ packaging/windows/build_windows_wine.sh /ruta/gtk-runtime dist-windows
 
 O, más sencillo, subir el repositorio a GitHub: `.github/workflows/build.yml` ejecuta las
 pruebas (con Chromium real), compila en Linux y en **Windows reales**, prueba los
-binarios, genera el MSI y, al crear una etiqueta `v1.1.0`, publica todo en una Release.
+binarios, genera el MSI y, al crear una etiqueta `v1.6.0`, publica todo en una Release.
 
 ### 4.3 Android (APK)
 
-Hay una app nativa en Kotlin, `web-book-archiver-1.1.0-android.apk`. No reutiliza el
+Hay una app nativa en Kotlin, `web-book-archiver-1.6.0-android.apk`. No reutiliza el
 código Python: es una traducción a Kotlin del mismo diseño. Arquitectura, compilación y
 pruebas en el apartado 7.
 
@@ -434,6 +434,23 @@ Pruebas (`gradle :core:test`, ver `android/native/README.md`):
 | Enrutador contra un servidor OpenAI falso: failover, 429 + `Retry-After`, clave inválida, streaming, reserva local, modelo explícito, sin rutas | 6/6 |
 | Servidor API: auth, `/v1/models`, JSON, SSE, reserva local, 400/404 | 2/2 |
 | Descarga: redirección, reanudación tras corte, SHA-256 incorrecto | 5/5 |
+
+**1.6.0 · Sin huecos en el PDF por iconos y galerías (escritorio y Android, versión única).**
+
+- Caso real: rsnstitchbank.org (7 páginas) daba un PDF de 2037 páginas. Cada icono de lista
+  (PNG de 1000×1000 blanco sobre transparente) se pintaba como figura a página casi entera y
+  en blanco. Con las mismas páginas, `use` + `wall` pasan de 1012 a 41 páginas.
+- `AdCleaner`: quita `<i>`/`<span>` de fuentes de iconos (`material-icons`, `material-symbols`,
+  `fa-*`, `bi-*`, `glyphicon`, `*-icon`...) cuyo texto es una ligadura (`navigate_next`).
+- `extractor` / `Extractor.kt`, papel de cada imagen (`_image_role` / `imageRole`):
+  *icon* (clase icon/sideicon/favicon/emoji/avatar/bullet, ancho o alto ≤ 24 o imagen dentro
+  de un enlace con texto en `li`/`nav`/`td`) se descarta; *thumb* (imagen dentro de un enlace
+  con texto: tarjetas) se guarda con `thumb: true` y el texto del enlace como pie, y se quitan
+  los bloques de texto de esa misma tarjeta; el resto es imagen normal.
+- Al encuadernar, las miniaturas seguidas van en `<div class="gallery">` (5 por fila en PDF,
+  3 en EPUB) con fondo gris claro para que se vean los iconos blancos. Cada capítulo del PDF
+  empieza en página nueva; altura máxima de imagen normal 120 mm.
+- Escritorio y Android comparten número de versión desde la 1.6.0.
 
 **1.5.0 · Limpieza del texto y mejor comprensión (escritorio y Android).**
 

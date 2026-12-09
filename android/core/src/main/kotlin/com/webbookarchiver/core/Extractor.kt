@@ -172,6 +172,33 @@ object Extractor {
         return null
     }
 
+    /** Clases de imágenes decorativas (iconos de lista, avatares, emojis). */
+    private val ICON_IMG_CLASS_RE = Regex("(?:^|[\\s_-])(icon|icons|sideicon|favicon|emoji|avatar|bullet)(?:[\\s_-]|$)", RegexOption.IGNORE_CASE)
+
+    private fun dim(el: Element, attr: String): Double? =
+        if (!el.hasAttr(attr)) null else el.attr(attr).trim().removeSuffix("px").toDoubleOrNull()
+
+    /**
+     * Papel de una imagen: "icon" se descarta; "thumb" (con su pie) es la miniatura
+     * de una tarjeta o galería enlazada y se pinta pequeña; "content" es normal.
+     */
+    private fun imageRole(el: Element): Pair<String, String> {
+        if (ICON_IMG_CLASS_RE.containsMatchIn(el.className()) || ICON_IMG_CLASS_RE.containsMatchIn(el.id())) return "icon" to ""
+        val w = dim(el, "width")
+        val h = dim(el, "height")
+        if ((w != null && w <= 24) || (h != null && h <= 24)) return "icon" to ""
+        val link = el.nearestAncestor("a")
+        if (link != null) {
+            val caption = TextClean.text(link)
+            if (TextClean.isMeaningful(caption)) {
+                // Icono al lado del texto de un elemento de lista o menú: decorativo.
+                if (link.hasAncestor("li", "nav", "td")) return "icon" to ""
+                return "thumb" to caption
+            }
+        }
+        return "content" to ""
+    }
+
     private fun isTrackingPixel(el: Element): Boolean {
         for (attr in listOf("width", "height")) {
             if (!el.hasAttr(attr)) continue
@@ -218,6 +245,8 @@ object Extractor {
         val container: Element = doc.selectFirst("main") ?: doc.selectFirst("article") ?: doc.body() ?: doc
         wrapLooseText(container)
         val blocks = mutableListOf<Block>()
+        // <a> que contiene cada bloque de texto (para unir tarjeta y miniatura).
+        val blockLink = HashMap<Int, Element>()
         val seenMedia = mutableSetOf<String>()
         var titleHeadingSkipped = false
 
@@ -238,6 +267,7 @@ object Extractor {
                         continue
                     }
                     blocks += Block(type = "heading", level = HEADING_LEVEL.getValue(name), text = txt)
+                    el.nearestAncestor("a")?.let { blockLink[blocks.size - 1] = it }
                 }
                 name == "li" -> {
                     val txt = ownListItemText(el)
@@ -249,7 +279,10 @@ object Extractor {
                 name == "p" || name == "blockquote" || name == "dt" || name == "dd" -> {
                     // Dos <br> seguidos dentro de un párrafo separan párrafos de verdad.
                     for (txt in TextClean.paragraphs(el)) {
-                        if (txt.length > 1) blocks += Block(type = "text", tag = name, text = txt)
+                        if (txt.length > 1) {
+                            blocks += Block(type = "text", tag = name, text = txt)
+                            el.nearestAncestor("a")?.let { blockLink[blocks.size - 1] = it }
+                        }
                     }
                 }
                 name == "pre" -> {
@@ -262,15 +295,28 @@ object Extractor {
                 }
                 name == "img" -> {
                     if (isTrackingPixel(el)) continue
+                    val (role, caption) = imageRole(el)
+                    if (role == "icon") continue
                     val src = imgSrc(el) ?: continue
                     val abs = if (src.startsWith("data:")) src else (Urls.join(baseUrl, src) ?: continue)
                     if (abs in seenMedia || cleaner.isAdUrl(abs)) continue
                     seenMedia += abs
                     val local = download(abs, "image")
                     if (local != null) {
+                        val thumb = role == "thumb"
+                        if (thumb) {
+                            // El texto de la tarjeta pasa a ser el pie: se quita el bloque que lo repetía.
+                            val link = el.nearestAncestor("a")
+                            while (blocks.isNotEmpty() && blockLink[blocks.size - 1] === link) {
+                                blockLink.remove(blocks.size - 1)
+                                blocks.removeAt(blocks.size - 1)
+                            }
+                        }
                         blocks += Block(
-                            type = "image", path = local, alt = TextClean.clean(el.attr("alt")),
+                            type = "image", path = local,
+                            alt = if (thumb) caption else TextClean.clean(el.attr("alt")),
                             url = if (abs.startsWith("data:")) "" else abs,
+                            thumb = thumb,
                         )
                     }
                 }

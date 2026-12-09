@@ -71,7 +71,25 @@ object Books {
         )
         // Se vuelve a limpiar al encuadernar: así los archivos guardados con versiones
         // anteriores tampoco dejan párrafos vacíos ni espacios sobrantes.
+        val gallery = StringBuilder()
+        fun flushGallery() {
+            if (gallery.isNotEmpty()) {
+                parts += "<div class=\"gallery\">$gallery</div>"
+                gallery.setLength(0)
+            }
+        }
         for (b in TextClean.tidy(page.blocks)) {
+            if (b.type == "image" && b.thumb) {
+                // Miniaturas de tarjetas/galerías: en rejilla, pequeñas y con pie.
+                val path = b.path ?: continue
+                val name = path.substringAfterLast('/')
+                if (availableImages != null && name !in availableImages) continue
+                val alt = b.alt ?: ""
+                val caption = if (alt.isNotEmpty()) "<figcaption>${escape(alt)}</figcaption>" else ""
+                gallery.append("<figure class=\"thumb\"><img src=\"${escape(mediaPrefix + name)}\" alt=\"${escape(alt)}\"/>$caption</figure>")
+                continue
+            }
+            flushGallery()
             when (b.type) {
                 "heading" -> {
                     var lvl = b.level ?: "h2"
@@ -108,6 +126,7 @@ object Books {
                 }
             }
         }
+        flushGallery()
         return parts.joinToString("\n")
     }
 
@@ -124,6 +143,10 @@ object Books {
             "figure { margin: 1em 0; text-align: center; }\n" +
             "img { max-width: 100%; height: auto; }\n" +
             "figcaption { font-size: 0.8em; color: #57606a; }\n" +
+            ".gallery { margin: 0.6em 0; }\n" +
+            ".thumb { display: inline-block; width: 30%; margin: 0 1.5% 0.6em; vertical-align: top; text-align: center; }\n" +
+            ".thumb img { max-height: 7em; max-width: 100%; background: #c8d0da; border-radius: 4px; }\n" +
+            ".thumb figcaption { font-size: 0.75em; margin-top: 0.2em; }\n" +
             "blockquote { margin: 0.6em 0 0.6em 1em; padding-left: 0.8em; border-left: 3px solid #d0d7de; }\n" +
             "blockquote p { margin: 0; }\n" +
             ".li { margin: 0.15em 0; } .dd { margin: 0 0 0.4em 1.5em; } .dt { margin: 0.5em 0 0.1em; }\n" +
@@ -275,7 +298,7 @@ $navPoints
   .toc-box { background: #f8fafc; border: 1px solid #cbd5e1; padding: 12px 16px; margin-bottom: 20px; }
   .toc-box h2 { margin-top: 0; font-size: 12pt; color: #1e3a5f; }
   .toc-box ol { margin: 0; padding-left: 18px; font-size: 9pt; }
-  .chapter { margin-top: 18px; padding-top: 10px; border-top: 2px solid #cbd5e1; }
+  .chapter { break-before: page; }
   h1 { font-size: 14pt; color: #0f172a; margin: 0 0 4px 0; break-after: avoid; }
   h2 { font-size: 12pt; color: #1e3a5f; margin: 12px 0 4px; break-after: avoid; }
   h3, h4, h5, h6 { font-size: 10.5pt; color: #334155; margin: 10px 0 3px; break-after: avoid; }
@@ -287,8 +310,13 @@ $navPoints
   th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; }
   th { background: #e2e8f0; }
   figure { margin: 10px 0; text-align: center; break-inside: avoid; }
-  figure img { max-width: 100%; max-height: 150mm; height: auto; }
+  figure img { max-width: 100%; max-height: 120mm; height: auto; }
   figcaption { font-size: 8pt; color: #475569; margin-top: 4px; }
+  .gallery { margin: 6px 0; }
+  .thumb { display: inline-block; width: 18.5%; margin: 0 0.6% 6px; vertical-align: top; text-align: center; break-inside: avoid; }
+  .thumb img { max-width: 100%; max-height: 26mm; background: #c8d0da; border-radius: 3px;
+               -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .thumb figcaption { font-size: 7pt; margin-top: 2px; }
   blockquote { margin: 6px 0 6px 12px; padding-left: 10px; border-left: 3px solid #cbd5e1; color: #475569; }
   blockquote p { margin: 0; }
   .li { margin: 1px 0; }

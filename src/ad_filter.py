@@ -57,6 +57,15 @@ AD_TEXT_LABELS_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Fuentes de iconos (Material Icons, Font Awesome, Bootstrap Icons...): su texto es
+# el nombre del icono ("navigate_next", "expand_more") y no pinta nada en un libro.
+ICON_FONT_CLASS_RE = re.compile(
+    r"(?:^|\s)(material-icons[\w-]*|material-symbols[\w-]*|glyphicon[\w-]*|fa[srbld]?|fa-[\w-]+|"
+    r"bi|bi-[\w-]+|icon|icons|icon-[\w-]+|[\w-]+-icon|mdi|mdi-[\w-]+|ion-[\w-]+)(?:\s|$)",
+    re.IGNORECASE,
+)
+ICON_LIGATURE_RE = re.compile(r"^[a-z0-9_]{0,40}$")
+
 NOISY_TAGS = {"script", "style", "noscript", "template", "svg", "canvas", "iframe", "form", "button"}
 STRUCTURAL_NOISE_TAGS = {"nav", "footer", "aside", "header"}
 
@@ -122,6 +131,13 @@ class AdCleaner:
 
         if self._has_ad_resource(el):
             return True
+
+        if el.name in ("i", "span"):
+            cls = el.get("class")
+            cls_str = " ".join(cls) if isinstance(cls, list) else str(cls or "")
+            if cls_str and ICON_FONT_CLASS_RE.search(cls_str) and \
+                    ICON_LIGATURE_RE.match(el.get_text("", strip=True)):
+                return True
 
         attr_str = self._collect_attributes(el)
         if attr_str and AD_KEYWORDS_RE.search(attr_str):

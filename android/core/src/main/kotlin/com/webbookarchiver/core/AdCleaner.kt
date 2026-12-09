@@ -42,6 +42,17 @@ class AdCleaner {
             RegexOption.IGNORE_CASE,
         )
 
+        /**
+         * Fuentes de iconos (Material Icons, Font Awesome...): su texto es el nombre
+         * del icono ("navigate_next", "expand_more") y no pinta nada en un libro.
+         */
+        private val ICON_FONT_CLASS_RE = Regex(
+            "(?:^|\\s)(material-icons[\\w-]*|material-symbols[\\w-]*|glyphicon[\\w-]*|fa[srbld]?|fa-[\\w-]+|" +
+                "bi|bi-[\\w-]+|icon|icons|icon-[\\w-]+|[\\w-]+-icon|mdi|mdi-[\\w-]+|ion-[\\w-]+)(?:\\s|$)",
+            RegexOption.IGNORE_CASE,
+        )
+        private val ICON_LIGATURE_RE = Regex("^[a-z0-9_]{0,40}$")
+
         val NOISY_TAGS = setOf("script", "style", "noscript", "template", "svg", "canvas", "iframe", "form", "button")
         val STRUCTURAL_NOISE_TAGS = setOf("nav", "footer", "aside", "header")
 
@@ -91,6 +102,10 @@ class AdCleaner {
         if ("display:none" in style || "visibility:hidden" in style) return true
 
         if (hasAdResource(el)) return true
+
+        if ((name == "i" || name == "span") && ICON_FONT_CLASS_RE.containsMatchIn(el.className()) &&
+            ICON_LIGATURE_RE.matches(el.text().replace(" ", ""))
+        ) return true
 
         val attrStr = collectAttributes(el)
         if (attrStr.isNotEmpty() && AD_KEYWORDS_RE.containsMatchIn(attrStr)) {

@@ -22,6 +22,8 @@ data class Block(
     val path: String? = null,
     val alt: String? = null,
     val url: String? = null,
+    /** image: miniatura de una tarjeta o galería enlazada (se pinta pequeña, en rejilla). */
+    val thumb: Boolean = false,
 ) {
     /** JSON con claves ordenadas; [withPath]=false sirve para la huella de duplicados. */
     fun toJson(withPath: Boolean = true): JSONObject {
@@ -37,6 +39,7 @@ data class Block(
         }
         alt?.let { o.put("alt", it) }
         url?.let { o.put("url", it) }
+        if (thumb) o.put("thumb", true)
         return o
     }
 
@@ -58,6 +61,7 @@ data class Block(
                 path = o.optStringOrNull("path"),
                 alt = o.optStringOrNull("alt"),
                 url = o.optStringOrNull("url"),
+                thumb = o.optBoolean("thumb", false),
             )
         }
     }

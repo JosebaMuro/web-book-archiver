@@ -103,4 +103,33 @@ class TextCleanTest {
         assertEquals(com.webbookarchiver.core.llm.Reader.stem("clases"), com.webbookarchiver.core.llm.Reader.stem("clase"))
         assertEquals(com.webbookarchiver.core.llm.Reader.stem("datos"), com.webbookarchiver.core.llm.Reader.stem("dato"))
     }
+
+    @Test
+    fun iconFontLigaturesAreRemoved() {
+        val html = """<main><ul><li><a href="/b">Border <i class="material-icons">expand_more</i></a>
+          Border stitches decorate.</li></ul><p>Ir <span class="fa fa-arrow">arrow_forward</span></p></main>"""
+        assertEquals(listOf("Border Border stitches decorate.", "Ir"), texts(extract(html)))
+    }
+
+    @Test
+    fun listIconsAreDroppedAndCardsBecomeThumbnails() {
+        val html = """<main>
+          <ul><li><a href="/s/1"><img src="/i/a_white.png" class="sideicon">Algerian eye</a></li>
+              <li><a href="/s/2"><img src="/i/b.png">Back stitch</a></li></ul>
+          <div class="wall">
+            <a href="/s/1"><h3><span>A</span><span>l</span>gerian eye</h3><img src="/i/a.png" class="stitchicon_large"></a>
+            <a href="/s/2"><h3>Back stitch</h3><img src="/i/b2.png"></a>
+          </div>
+          <p><img src="/foto.jpg" alt="Foto"></p></main>"""
+        var n = 0
+        val page = Extractor.extract(html, "https://e.com/p", { _, _ -> n++; "media/i$n.png" }, { true })
+        val imgs = page.blocks.filter { it.type == "image" }
+        assertEquals(listOf(true to "Algerian eye", true to "Back stitch", false to "Foto"), imgs.map { it.thumb to it.alt })
+        assertTrue(page.blocks.none { it.type == "heading" })
+        val out = Books.renderPageHtml(Page("u", 0, "T", page.blocks))
+        assertEquals(1, Regex("class=\"gallery\"").findAll(out).count())
+        assertEquals(2, Regex("class=\"thumb\"").findAll(out).count())
+        // La marca de miniatura se conserva al guardar y leer el estado.
+        assertTrue(Block.fromJson(imgs[0].toJson()).thumb)
+    }
 }

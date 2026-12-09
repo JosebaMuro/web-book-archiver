@@ -62,9 +62,31 @@ def render_page_html(page: dict, media_prefix: str = "media/",
 
     # Se vuelve a limpiar al encuadernar: así los archivos guardados con
     # versiones anteriores tampoco dejan párrafos vacíos ni espacios sobrantes.
+    gallery: list[str] = []
+
+    def flush_gallery() -> None:
+        if gallery:
+            parts.append(f"<div class=\"gallery\">{''.join(gallery)}</div>")
+            gallery.clear()
+
     for b in tidy_blocks(page["blocks"]):
         btype = b.get("type")
-        if btype == "heading":
+        if not (btype == "image" and b.get("thumb")):
+            flush_gallery()
+        if btype == "image" and b.get("thumb"):
+            # Miniaturas de tarjetas/galerías: en rejilla, pequeñas y con pie.
+            if not b.get("path"):
+                continue
+            img_name = Path(b["path"]).name
+            if available_images is not None and img_name not in available_images:
+                continue
+            alt_text = b.get("alt") or ""
+            caption = f"<figcaption>{escape_html(alt_text)}</figcaption>" if alt_text else ""
+            gallery.append(
+                f"<figure class=\"thumb\"><img src=\"{escape_html(media_prefix + img_name)}\" "
+                f"alt=\"{escape_html(alt_text)}\"/>{caption}</figure>"
+            )
+        elif btype == "heading":
             lvl = b.get("level", "h2")
             if lvl not in ("h1", "h2", "h3", "h4", "h5", "h6"):
                 lvl = "h2"
@@ -108,6 +130,7 @@ def render_page_html(page: dict, media_prefix: str = "media/",
                 f"<p class=\"media-ref\"><strong>[{label}]</strong> {link}{escape_html(local_info)}</p>"
             )
 
+    flush_gallery()
     return "\n".join(parts)
 
 
@@ -125,6 +148,10 @@ EPUB_CSS = (
     "figure { margin: 1em 0; text-align: center; }"
     "img { max-width: 100%; height: auto; }"
     "figcaption { font-size: 0.8em; color: #57606a; }"
+    ".gallery { margin: 0.6em 0; }"
+    ".thumb { display: inline-block; width: 30%; margin: 0 1.5% 0.6em; vertical-align: top; text-align: center; }"
+    ".thumb img { max-height: 7em; max-width: 100%; background: #c8d0da; border-radius: 4px; }"
+    ".thumb figcaption { font-size: 0.75em; margin-top: 0.2em; }"
     "blockquote { margin: 0.6em 0 0.6em 1em; padding-left: 0.8em; border-left: 3px solid #d0d7de; }"
     "blockquote p { margin: 0; }"
     ".li { margin: 0.15em 0; } .dd { margin: 0 0 0.4em 1.5em; } .dt { margin: 0.5em 0 0.1em; }"
@@ -221,7 +248,7 @@ PDF_CSS = """
   .toc-box { background: #f8fafc; border: 1px solid #cbd5e1; padding: 12px 16px; margin-bottom: 20px; }
   .toc-box h2 { margin-top: 0; font-size: 12pt; color: #1e3a5f; }
   .toc-box ol { margin: 0; padding-left: 18px; font-size: 9pt; }
-  .chapter { margin-top: 18px; padding-top: 10px; border-top: 2px solid #cbd5e1; }
+  .chapter { page-break-before: always; }
   h1 { font-size: 14pt; color: #0f172a; margin: 0 0 4px 0; page-break-after: avoid; }
   h2 { font-size: 12pt; color: #1e3a5f; margin: 12px 0 4px; page-break-after: avoid; }
   h3, h4, h5, h6 { font-size: 10.5pt; color: #334155; margin: 10px 0 3px; page-break-after: avoid; }
@@ -232,8 +259,12 @@ PDF_CSS = """
   th, td { border: 1px solid #cbd5e1; padding: 5px 7px; text-align: left; }
   th { background: #e2e8f0; }
   figure { margin: 10px 0; text-align: center; page-break-inside: avoid; }
-  figure img { max-width: 100%; max-height: 150mm; height: auto; }
+  figure img { max-width: 100%; max-height: 120mm; height: auto; }
   figcaption { font-size: 8pt; color: #475569; margin-top: 4px; }
+  .gallery { margin: 6px 0; }
+  .thumb { display: inline-block; width: 18.5%; margin: 0 0.6% 6px; vertical-align: top; text-align: center; page-break-inside: avoid; }
+  .thumb img { max-width: 100%; max-height: 26mm; background: #c8d0da; border-radius: 3px; }
+  .thumb figcaption { font-size: 7pt; margin-top: 2px; }
   blockquote { margin: 6px 0 6px 12px; padding-left: 10px; border-left: 3px solid #cbd5e1; color: #475569; }
   blockquote p { margin: 0; }
   .li { margin: 1px 0; }
