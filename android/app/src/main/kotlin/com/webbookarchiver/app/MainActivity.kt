@@ -83,6 +83,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
     // ------------------------------------------------------------------ interfaz
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         title = "Web Book Archiver"
         setContentView(buildUi())
         loadPrefs()
@@ -92,6 +93,21 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
         }
+        CrashLog.takePending(this)?.let { showErrorReport(it) }
+    }
+
+    /** Enseña el informe del último fallo, con un botón para copiarlo y enviarlo. */
+    private fun showErrorReport(report: String) {
+        AlertDialog.Builder(this)
+            .setTitle("La última vez hubo un error")
+            .setMessage(report.take(3000))
+            .setPositiveButton("Copiar informe") { _, _ ->
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Error de Web Book Archiver", report))
+                Toast.makeText(this, "Informe copiado: pégalo en el chat", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -318,13 +334,24 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         val url = urlInput.text.toString().trim()
         if (url.isEmpty()) {
             urlInput.error = "Escribe la dirección de la web"
+            urlInput.requestFocus()
+            Toast.makeText(this, "Escribe la dirección de la web", Toast.LENGTH_LONG).show()
             return
         }
         if (!epubCheck.isChecked && !pdfCheck.isChecked) {
             Toast.makeText(this, "Elige al menos un formato (EPUB o PDF)", Toast.LENGTH_LONG).show()
             return
         }
-        if (ArchiveJob.running) return
+        if (ArchiveJob.running) {
+            if (!ArchiveService.alive) {
+                // Estado de un archivado anterior que no terminó bien (p. ej. el sistema
+                // cerró el servicio): se limpia para poder empezar de nuevo.
+                ArchiveJob.finished(emptyList(), null, "El archivado anterior se interrumpió.")
+            } else {
+                Toast.makeText(this, "Ya hay un archivado en curso. Pulsa «Detener» para pararlo.", Toast.LENGTH_LONG).show()
+                return
+            }
+        }
         val options = CrawlOptions(
             startUrl = url,
             maxPages = maxPagesInput.text.toString().toIntOrNull()?.coerceIn(1, 5000) ?: 30,
@@ -342,6 +369,8 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             require((u.scheme == "http" || u.scheme == "https") && u.hostname.isNotEmpty())
         } catch (_: Exception) {
             urlInput.error = "La dirección no es válida"
+            urlInput.requestFocus()
+            Toast.makeText(this, "La dirección no es válida", Toast.LENGTH_LONG).show()
             return
         }
         if (aiCheck.isChecked) {
@@ -357,8 +386,8 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             }
         }
         savePrefs()
-        logText.text = ""
-        ArchiveService.start(this, JobRequest(
+        logText.text = "[i] Iniciando el archivado de $url…"
+        val request = JobRequest(
             options = options,
             title = titleInput.text.toString().trim().ifEmpty { null },
             engine = if (engineSpinner.selectedItemPosition == 1) "static" else "browser",
@@ -369,9 +398,25 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             copyToDownloads = downloadsCheck.isChecked,
             aiSummary = aiCheck.isChecked,
             browser = browserOptions(),
-        ))
+        )
+        try {
+            ArchiveService.start(this, request)
+        } catch (e: Exception) {
+            // p. ej. ForegroundServiceStartNotAllowedException o SecurityException en Android 12+.
+            CrashLog.record(this, "No se pudo iniciar el servicio de archivado", e)
+            CrashLog.takePending(this)?.let { showErrorReport(it) }
+            statusText.text = "No se pudo iniciar: ${e.javaClass.simpleName}"
+            return
+        }
         startButton.isEnabled = false
         statusText.text = "Iniciando…"
+        // Si en unos segundos el servicio no ha arrancado, se avisa en vez de quedarse callado.
+        startButton.postDelayed({
+            if (!ArchiveJob.running && !ArchiveService.alive && statusText.text == "Iniciando…") {
+                statusText.text = "El sistema no dejó arrancar el archivado. Vuelve a pulsar «Archivar»."
+                startButton.isEnabled = true
+            }
+        }, 8000)
     }
 
     private fun openFile(f: File) {

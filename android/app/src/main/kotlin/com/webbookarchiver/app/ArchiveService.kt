@@ -32,6 +32,10 @@ class ArchiveService : Service() {
         private const val NOTIF_PROGRESS = 1
         private const val NOTIF_DONE = 2
 
+        /** true mientras el servicio existe (para detectar estados colgados). */
+        @Volatile var alive = false
+            private set
+
         fun start(context: Context, request: JobRequest) {
             ArchiveJob.pending = request
             val i = Intent(context, ArchiveService::class.java).setAction(ACTION_START)
@@ -55,6 +59,12 @@ class ArchiveService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        alive = true
+        CrashLog.install(this)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
@@ -66,7 +76,16 @@ class ArchiveService : Service() {
             ACTION_START -> {
                 val request = ArchiveJob.pending
                 ArchiveJob.pending = null
-                startInForeground("Preparando…")
+                try {
+                    startInForeground("Preparando…")
+                } catch (e: Exception) {
+                    // Sin servicio en primer plano el sistema cerraría la app: se informa y se para.
+                    CrashLog.record(this, "Android no permitió el servicio en primer plano", e)
+                    ArchiveJob.log("[!] Android no permitió iniciar el archivado: ${e.javaClass.simpleName}: ${e.message}")
+                    ArchiveJob.setStatus("No se pudo iniciar (ver registro)")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 if (request == null || worker != null) {
                     if (worker == null) stopSelf()
                     return START_NOT_STICKY
@@ -249,6 +268,7 @@ class ArchiveService : Service() {
     }
 
     override fun onDestroy() {
+        alive = false
         crawler?.cancel()
         super.onDestroy()
     }
