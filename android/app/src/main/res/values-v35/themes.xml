@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 15+ dibuja las apps de borde a borde: la barra de título tapaba el
+         campo de la dirección. La app sigue con el diseño clásico (sin solaparse). -->
+    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.Light">
+        <item name="android:colorPrimary">#1E3A5F</item>
+        <item name="android:colorPrimaryDark">#14283F</item>
+        <item name="android:colorAccent">#2B6CB0</item>
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>

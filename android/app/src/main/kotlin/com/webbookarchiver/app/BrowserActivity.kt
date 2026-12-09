@@ -121,6 +121,7 @@ class BrowserActivity : Activity() {
             addView(webView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
         setContentView(root)
+        Insets.apply(this)
 
         val start = savedInstanceState?.getString(EXTRA_URL) ?: intent.getStringExtra(EXTRA_URL)
         if (!start.isNullOrBlank()) go(start) else address.requestFocus()

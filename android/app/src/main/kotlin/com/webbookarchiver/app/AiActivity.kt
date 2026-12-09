@@ -88,6 +88,7 @@ class AiActivity : Activity(), AiEngine.Listener {
         title = "Inteligencia artificial"
         engine = AiEngine.init(this)
         setContentView(buildUi())
+        Insets.apply(this)
         refreshAll()
     }
 

@@ -107,6 +107,7 @@ class ReaderActivity : Activity() {
             setOnClickListener { startActivity(Intent(this@ReaderActivity, AiActivity::class.java)) }
         })
         setContentView(ScrollView(this).apply { addView(root) })
+        Insets.apply(this)
         setBusy(true)
 
         Thread {

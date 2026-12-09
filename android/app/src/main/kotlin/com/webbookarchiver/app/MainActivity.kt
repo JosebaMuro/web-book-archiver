@@ -86,6 +86,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         CrashLog.install(this)
         title = "Web Book Archiver"
         setContentView(buildUi())
+        Insets.apply(this)
         loadPrefs()
         handleShareIntent(intent)
         if (Build.VERSION.SDK_INT >= 33 &&

@@ -2,3 +2,12 @@
 # "if (Build.VERSION.SDK_INT >= 29)".
 android/provider/MediaStore$Downloads.EXTERNAL_CONTENT_URI
 android/app/Service.startForeground(ILandroid/app/Notification;I)V
+# Insets.kt: detrás de "if (Build.VERSION.SDK_INT < 35) return".
+android/view/WindowInsets$Type.systemBars()I
+android/view/WindowInsets.getInsets(I)Landroid/graphics/Insets;
+android/view/WindowInsets$Type.displayCutout()I
+android/view/WindowInsets$Type.ime()I
+android/graphics/Insets.left
+android/graphics/Insets.top
+android/graphics/Insets.right
+android/graphics/Insets.bottom
