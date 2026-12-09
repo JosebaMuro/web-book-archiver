@@ -442,6 +442,7 @@ class UniversalDomainCrawler:
                             "depth": depth,
                             "title": extracted.title,
                             "blocks": extracted.blocks,
+                            "links": extracted.links,
                         })
                         self.log(f"[{len(self.pages)}/{self.max_pages}] (prof. {depth}) {page_url}")
                 else:

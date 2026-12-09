@@ -13,7 +13,8 @@ datas = []
 datas += collect_data_files("playwright")          # driver Node.js + paquete JS
 datas += collect_data_files("ebooklib")
 datas += [(os.path.join(ROOT, "docs"), "docs"), (os.path.join(ROOT, "README.md"), ".")]
-datas += [(os.path.join(SPECPATH, "fonts"), "fonts")]   # DejaVu: PDF sin fuentes del sistema
+datas += [(os.path.join(SPECPATH, "fonts"), "fonts")]
+datas += [(os.path.join(ROOT, "src", "grafo_viewer.html"), "src")]  # visor del grafo   # DejaVu: PDF sin fuentes del sistema
 hiddenimports = collect_submodules("playwright") + ["src.cli"]
 
 a = Analysis(

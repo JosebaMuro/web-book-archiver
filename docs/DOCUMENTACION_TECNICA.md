@@ -167,6 +167,24 @@ extracción sin red.
   (`target-counter`) y pie «Página X de Y». `base_url` es la URI de la carpeta de salida con
   barra final, para resolver `media/…`.
 
+### 2.7.1 Grafo de conocimiento (`graph.py`, 1.7.0)
+
+- Nodos: `page` (una por página), `section` (encabezados h1-h3, máx. 15 por página),
+  `concept` (frases clave por TF-IDF: bigramas, trigramas «X de Y» y nombres propios;
+  se descartan las palabras vacías iniciales y los subtérminos absorbidos por una frase
+  más larga; máx. 80 globales y 10 por página) y `media` (imagen/audio/vídeo, una sola
+  vez aunque se repita; ruta `media/…` o URL).
+- Aristas: `links` (enlaces internos entre páginas archivadas), `contains`, `mentions`
+  (peso = frecuencia), `includes`, `related` (conceptos que coinciden en ≥2 páginas) y,
+  en Android con IA, `relation` (tripletas sujeto-relación-objeto de
+  `llm/GraphExtractor.kt`).
+- Salidas: `.grafo.html` (plantilla `src/grafo_viewer.html` con los datos incrustados;
+  canvas con disposición por fuerzas), `.grafo.json` (`format: web-book-archiver-graph/1`),
+  `.graphml` y `.grafo.zip` (todo + `media/`, sin recomprimir).
+- Android usa la misma plantilla (`core/GraphViewer.kt`, generada desde el HTML; el test
+  `tests/test_graph.py` comprueba que son idénticas) y `core/Graph.kt` reproduce la misma
+  lógica (`GraphTest` usa los mismos datos que el test de Python).
+
 ### 2.8 CLI (`cli.py`)
 
 Códigos de salida: `0` correcto, `1` error, `2` sin contenido, `64` uso incorrecto.

@@ -147,7 +147,7 @@ Mientras trabaja, el programa muestra una línea por página:
 | `--no-av` | No descarga audio ni vídeo (solo guarda el enlace). | descarga activada |
 | `--max-media-mb` | Tamaño máximo por fichero multimedia, en MB (`0` = sin límite). | `200` |
 | `--no-resume` | Ignora `crawl_state.json` y empieza desde cero. | reanudación activa |
-| `--format` | Qué generar: `both`, `epub` o `pdf`. | `both` |
+| `--format` | Qué generar: `epub`, `pdf`, `grafo`, `both` (EPUB+PDF) o `all`; se pueden combinar con comas (`epub,grafo`). | `both` |
 | `--title` | Título de la portada y de los metadatos del libro. | `Archivo de <dominio>` |
 | `--author` | Autor que figura en los metadatos del EPUB. | `Web Book Archiver` |
 | `--engine` | Motor: `auto`, `browser` (Chromium, ejecuta JavaScript) o `static` (sin JavaScript). | `auto` |
@@ -162,6 +162,19 @@ Mientras trabaja, el programa muestra una línea por página:
 
 **Motor `auto`**: usa Chromium si está instalado; si no, avisa y continúa con el motor
 estático.
+
+**Grafo de conocimiento** (`--format grafo`, desde 1.7.0): además de los libros genera
+un mapa de lo archivado, con páginas, secciones, conceptos clave y archivos multimedia
+unidos por sus relaciones (enlaces, «contiene», «menciona», «incluye»…):
+
+- `<nombre>.grafo.html`: visor interactivo que se abre con cualquier navegador, sin
+  conexión. Arrastra para moverte, rueda o pellizco para acercar, busca por nombre,
+  filtra por tipo y pulsa un nodo para ver su detalle, sus vecinos y la vista previa de
+  la imagen, el audio o el vídeo.
+- `<nombre>.grafo.json` y `<nombre>.graphml`: los mismos datos para Gephi, yEd, Neo4j,
+  Obsidian u otros programas.
+- `<nombre>.grafo.zip`: todo lo anterior más la carpeta `media/` con los archivos
+  multimedia, listo para copiar a otro equipo.
 
 ---
 
@@ -287,7 +300,12 @@ conservan los libros y el progreso (siempre que esté firmado con la misma clave
    - **Navegador** (recomendado): carga cada página en un navegador invisible, así que
      funciona con webs hechas con JavaScript (React, Vue…). Bloquea la publicidad.
    - **Estático**: más rápido y gasta menos batería, pero no ejecuta JavaScript.
-4. Marca **EPUB**, **PDF** o los dos, y pulsa **Archivar**.
+4. Marca **EPUB**, **PDF**, **Grafo de conocimiento** (o varios) y pulsa **Archivar**.
+   El grafo se abre dentro de la app; si la IA está activada, además añade relaciones
+   entre conceptos («se usa en», «es parte de»…) extraídas por el modelo.
+
+Mientras se archiva, la pantalla queda fijada en el **registro** a pantalla casi completa
+para ver el proceso en directo; el formulario y los resultados vuelven al terminar.
 
 El archivado sigue en segundo plano aunque cambies de app o apagues la pantalla; la
 notificación muestra el progreso y tiene un botón **Detener**. Si lo detienes (o se

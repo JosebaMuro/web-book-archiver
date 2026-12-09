@@ -13,6 +13,8 @@ data class JobRequest(
     val engine: String, // "browser" | "static"
     val makeEpub: Boolean,
     val makePdf: Boolean,
+    /** Grafo de conocimiento (visor HTML, JSON, GraphML y .zip con los archivos multimedia). */
+    val makeGraph: Boolean = false,
     val blockAds: Boolean,
     val ignoreHttpsErrors: Boolean,
     val copyToDownloads: Boolean,

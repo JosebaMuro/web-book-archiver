@@ -76,12 +76,15 @@ data class Page(
     val depth: Int,
     val title: String,
     val blocks: List<Block>,
+    /** Enlaces de la página dentro del ámbito del rastreo (para el grafo de conocimiento). */
+    val links: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("url", url)
         .put("depth", depth)
         .put("title", title)
         .put("blocks", JSONArray().apply { blocks.forEach { put(it.toJson()) } })
+        .apply { if (links.isNotEmpty()) put("links", JSONArray(links)) }
 
     companion object {
         fun fromJson(o: JSONObject): Page {
@@ -91,6 +94,7 @@ data class Page(
                 depth = o.optInt("depth", 0),
                 title = o.optString("title", o.getString("url")),
                 blocks = (0 until arr.length()).map { Block.fromJson(arr.getJSONObject(it)) },
+                links = o.optJSONArray("links")?.let { l -> (0 until l.length()).map { l.getString(it) } } ?: emptyList(),
             )
         }
     }

@@ -44,6 +44,11 @@ class MainActivity : Activity(), ArchiveJob.Listener {
     private lateinit var engineSpinner: Spinner
     private lateinit var epubCheck: CheckBox
     private lateinit var pdfCheck: CheckBox
+    private lateinit var graphCheck: CheckBox
+    private lateinit var pageScroll: ScrollView
+    /** Vistas del formulario: se ocultan mientras se archiva para dejar fijo el registro. */
+    private val formViews = mutableListOf<View>()
+    private var monitorMode: Boolean? = null
     private lateinit var subdomainsCheck: CheckBox
     private lateinit var avCheck: CheckBox
     private lateinit var robotsCheck: CheckBox
@@ -173,6 +178,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         }
         epubCheck = check("EPUB", true)
         pdfCheck = check("PDF", true)
+        graphCheck = check("Grafo de conocimiento", false)
         subdomainsCheck = check("Incluir subdominios", false)
         avCheck = check("Descargar audio y vídeo", true)
         robotsCheck = check("Respetar robots.txt", true)
@@ -243,19 +249,49 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         root.addView(row(column(label("Espera extra (s)"), extraWaitInput), column(label("Reintentos"), retriesInput)))
         root.addView(label("Formatos"))
         root.addView(row(epubCheck, pdfCheck))
+        root.addView(graphCheck)
+        root.addView(TextView(this).apply {
+            text = "El grafo une páginas, secciones, conceptos y archivos multimedia (visor HTML, JSON, GraphML y .zip con todo). Con la IA activada añade además las relaciones que encuentre en el texto."
+            textSize = 12f
+        })
         root.addView(label("Opciones"))
         listOf(subdomainsCheck, avCheck, robotsCheck, adsCheck, resumeCheck, httpsCheck, downloadsCheck, aiCheck).forEach { root.addView(it) }
+        for (i in 0 until root.childCount) formViews += root.getChildAt(i)
         root.addView(row(startButton, stopButton).apply { setPadding(0, dp(12), 0, 0) })
         root.addView(progressBar)
         root.addView(statusText)
-        root.addView(label("Libros generados", bold = true))
+        val resultsLabel = label("Libros generados", bold = true)
+        root.addView(resultsLabel)
         root.addView(resultsBox)
+        resultsViews += resultsLabel
+        resultsViews += resultsBox
         root.addView(label("Registro", bold = true))
         root.addView(logScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(260)))
 
-        return ScrollView(this).apply {
+        pageScroll = ScrollView(this).apply {
             isFillViewport = true
             addView(root)
+        }
+        return pageScroll
+    }
+
+    private val resultsViews = mutableListOf<View>()
+
+    /**
+     * Mientras se archiva, la pantalla se queda fija en el progreso y el registro:
+     * se ocultan el formulario y los resultados y el registro ocupa el resto.
+     */
+    private fun setMonitorMode(on: Boolean) {
+        if (monitorMode == on) return
+        monitorMode = on
+        val vis = if (on) View.GONE else View.VISIBLE
+        formViews.forEach { it.visibility = vis }
+        resultsViews.forEach { it.visibility = vis }
+        val h = if (on) maxOf(dp(260), resources.displayMetrics.heightPixels - dp(260)) else dp(260)
+        logScroll.layoutParams = logScroll.layoutParams.apply { height = h }
+        pageScroll.post {
+            if (on) pageScroll.scrollTo(0, 0) else pageScroll.scrollTo(0, 0)
+            logScroll.fullScroll(View.FOCUS_DOWN)
         }
     }
 
@@ -270,6 +306,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         engineSpinner.setSelection(if (p.getString("engine", "browser") == "static") 1 else 0)
         epubCheck.isChecked = p.getBoolean("epub", true)
         pdfCheck.isChecked = p.getBoolean("pdf", true)
+        graphCheck.isChecked = p.getBoolean("graph", false)
         subdomainsCheck.isChecked = p.getBoolean("subdomains", false)
         avCheck.isChecked = p.getBoolean("av", true)
         robotsCheck.isChecked = p.getBoolean("robots", true)
@@ -318,6 +355,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             .putString("engine", if (engineSpinner.selectedItemPosition == 1) "static" else "browser")
             .putBoolean("epub", epubCheck.isChecked)
             .putBoolean("pdf", pdfCheck.isChecked)
+            .putBoolean("graph", graphCheck.isChecked)
             .putBoolean("subdomains", subdomainsCheck.isChecked)
             .putBoolean("av", avCheck.isChecked)
             .putBoolean("robots", robotsCheck.isChecked)
@@ -339,8 +377,8 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             Toast.makeText(this, "Escribe la dirección de la web", Toast.LENGTH_LONG).show()
             return
         }
-        if (!epubCheck.isChecked && !pdfCheck.isChecked) {
-            Toast.makeText(this, "Elige al menos un formato (EPUB o PDF)", Toast.LENGTH_LONG).show()
+        if (!epubCheck.isChecked && !pdfCheck.isChecked && !graphCheck.isChecked) {
+            Toast.makeText(this, "Elige al menos un formato (EPUB, PDF o grafo)", Toast.LENGTH_LONG).show()
             return
         }
         if (ArchiveJob.running) {
@@ -394,6 +432,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             engine = if (engineSpinner.selectedItemPosition == 1) "static" else "browser",
             makeEpub = epubCheck.isChecked,
             makePdf = pdfCheck.isChecked,
+            makeGraph = graphCheck.isChecked,
             blockAds = adsCheck.isChecked,
             ignoreHttpsErrors = httpsCheck.isChecked,
             copyToDownloads = downloadsCheck.isChecked,
@@ -421,6 +460,10 @@ class MainActivity : Activity(), ArchiveJob.Listener {
     }
 
     private fun openFile(f: File) {
+        if (f.name.endsWith(".grafo.html")) {
+            GraphActivity.open(this, f)
+            return
+        }
         val uri = ArchiveFileProvider.uriFor(this, f)
         val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, ArchiveFileProvider.mimeOf(f.name))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -499,7 +542,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
     /** Todos los EPUB y PDF guardados en la app, del más reciente al más antiguo. */
     private fun allBooks(): List<File> =
         ArchiveService.archivesRoot(this).walkTopDown().maxDepth(2)
-            .filter { it.isFile && (it.name.endsWith(".epub") || it.name.endsWith(".pdf")) }
+            .filter { it.isFile && (it.name.endsWith(".epub") || it.name.endsWith(".pdf") || it.name.endsWith(".grafo.html")) }
             .sortedByDescending { it.lastModified() }.toList()
 
     private fun showLibrary() {
@@ -606,6 +649,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
 
     private fun refreshState() {
         val running = ArchiveJob.running
+        setMonitorMode(running)
         startButton.isEnabled = !running
         stopButton.isEnabled = running
         progressBar.max = maxOf(1, ArchiveJob.progressMax)

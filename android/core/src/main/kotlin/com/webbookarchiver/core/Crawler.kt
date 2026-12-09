@@ -316,7 +316,7 @@ class Crawler(
                         log("[=] Contenido duplicado, se omite: $pageUrl")
                     } else {
                         contentHashes += digest
-                        pages += Page(pageUrl, depth, extracted.title, extracted.blocks)
+                        pages += Page(pageUrl, depth, extracted.title, extracted.blocks, extracted.links)
                         log("[${pages.size}/$maxPages] (prof. $depth) $pageUrl")
                     }
                 } else {

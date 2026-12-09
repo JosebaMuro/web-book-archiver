@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 from . import __app_name__, __version__
 from .builders import build_epub, build_pdf
+from .graph import build_graph_files
 from .crawler import UniversalDomainCrawler
 from .runtime_env import configure_fonts, restore_child_library_path
 from .urls import ensure_scheme, slugify
@@ -51,6 +52,24 @@ def _non_negative_float(value: str) -> float:
     return fv
 
 
+_FORMAT_ALIASES = {"both": {"epub", "pdf"}, "all": {"epub", "pdf", "graph"}, "epub": {"epub"},
+                   "pdf": {"pdf"}, "graph": {"graph"}, "grafo": {"graph"}}
+
+
+def _parse_formats(value: str) -> set[str]:
+    out: set[str] = set()
+    for part in str(value).replace(" ", "").lower().split(","):
+        if not part:
+            continue
+        if part not in _FORMAT_ALIASES:
+            raise argparse.ArgumentTypeError(
+                f"formato desconocido «{part}» (usa epub, pdf, graph, both o all)")
+        out |= _FORMAT_ALIASES[part]
+    if not out:
+        raise argparse.ArgumentTypeError("indica al menos un formato")
+    return out
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="web-book-archiver",
@@ -69,7 +88,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-media-mb", type=_non_negative_float, default=200,
                         help="Tamaño máximo por fichero multimedia en MB; 0 = sin límite (200)")
     parser.add_argument("--no-resume", action="store_true", help="Ignorar estado previo y empezar desde cero")
-    parser.add_argument("--format", choices=["both", "epub", "pdf"], default="both", help="Formato(s) de salida")
+    parser.add_argument(
+        "--format", type=_parse_formats, default="both", metavar="FORMATOS",
+        help="Formatos de salida separados por comas: epub, pdf, graph (grafo de conocimiento: "
+             "visor HTML, JSON, GraphML y .zip con los archivos multimedia), both (epub+pdf) "
+             "o all (los tres). Por defecto: both",
+    )
     parser.add_argument("--title", default=None, help="Título personalizado para el libro")
     parser.add_argument("--author", default="Web Book Archiver", help="Autor que figurará en los metadatos del EPUB")
     parser.add_argument("--engine", choices=["auto", "browser", "static"], default="auto",
@@ -180,7 +204,9 @@ def main(argv: list[str] | None = None) -> int:
     book_title = args.title or f"Archivo de {domain_name}"
     status = EXIT_OK
 
-    if args.format in ("both", "epub"):
+    formats = args.format if isinstance(args.format, set) else _parse_formats(args.format)
+
+    if "epub" in formats:
         try:
             epub_file = build_epub(pages, book_title, out_dir / f"{safe_base}.epub",
                                    author=args.author, media_dir=out_dir / "media")
@@ -189,12 +215,21 @@ def main(argv: list[str] | None = None) -> int:
             out(f"[!] Error generando EPUB: {exc}")
             status = EXIT_ERROR
 
-    if args.format in ("both", "pdf"):
+    if "pdf" in formats:
         try:
             pdf_file = build_pdf(pages, book_title, out_dir, out_dir / f"{safe_base}.pdf")
             out(f"[OK] PDF generado: {pdf_file}")
         except Exception as exc:
             out(f"[!] Error generando PDF con WeasyPrint: {exc}")
+            status = EXIT_ERROR
+
+    if "graph" in formats:
+        try:
+            files = build_graph_files(pages, book_title, out_dir, safe_base, media_dir=out_dir / "media")
+            out(f"[OK] Grafo de conocimiento generado: {files[0]}")
+            out(f"     También: {files[1].name}, {files[2].name} y {files[3].name} (con los archivos multimedia)")
+        except Exception as exc:
+            out(f"[!] Error generando el grafo: {exc}")
             status = EXIT_ERROR
 
     return status

@@ -58,6 +58,12 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".GraphActivity"
+            android:exported="false"
+            android:label="Grafo de conocimiento"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
+
+        <activity
             android:name=".ReaderActivity"
             android:exported="false"
             android:label="Leer con IA"

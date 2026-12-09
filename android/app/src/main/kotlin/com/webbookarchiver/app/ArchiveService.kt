@@ -208,6 +208,20 @@ class ArchiveService : Service() {
                         log("[!] Error generando el PDF: ${e.message}")
                     }
                 }
+                if (req.makeGraph) {
+                    ArchiveJob.setStatus("Generando el grafo de conocimiento…")
+                    try {
+                        var graph = com.webbookarchiver.core.Graph.build(pages, title)
+                        if (req.aiSummary && !c.interrupted) graph = com.webbookarchiver.core.Graph.withRelations(graph, extractRelations(pages))
+                        val files = com.webbookarchiver.core.Graph.writeFiles(graph, dir, base, c.mediaDir)
+                        val media = graph.nodes.count { it.type == "media" }
+                        log("[OK] Grafo generado: ${graph.nodes.size} nodos, ${graph.edges.size} relaciones, $media archivos multimedia")
+                        outputs += OutputFile(files[0], "text/html", false)
+                        outputs += OutputFile(files[3], "application/zip", req.copyToDownloads && Downloads.copy(this, files[3], "application/zip"))
+                    } catch (e: Exception) {
+                        log("[!] Error generando el grafo: ${e.message}")
+                    }
+                }
                 if (outputs.any { it.downloadsCopy }) log("[i] Copia guardada en Descargas/${Downloads.FOLDER}")
                 val stopped = if (c.interrupted) " (detenido; puedes reanudarlo)" else ""
                 finalStatus = "Listo: ${pages.size} páginas$stopped."
@@ -224,6 +238,26 @@ class ArchiveService : Service() {
         worker = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    /** Relaciones sujeto-relación-objeto de cada capítulo extraídas con IA (para el grafo). */
+    private fun extractRelations(pages: List<com.webbookarchiver.core.Page>): List<com.webbookarchiver.core.Triple> {
+        stopSummaries = false
+        val ai = AiEngine.init(this)
+        val ex = com.webbookarchiver.core.llm.GraphExtractor(ai.router, ai.config.readingModel)
+        ArchiveJob.log("[i] Buscando relaciones con IA en ${pages.size} capítulos…")
+        val out = mutableListOf<com.webbookarchiver.core.Triple>()
+        for ((i, p) in pages.withIndex()) {
+            if (stopSummaries) break
+            ArchiveJob.setStatus("Relaciones con IA: capítulo ${i + 1} de ${pages.size}")
+            try {
+                out += ex.extract(p, i + 1)
+            } catch (e: Exception) {
+                ArchiveJob.log("[!] Relaciones del capítulo ${i + 1}: ${e.message}")
+            }
+        }
+        ArchiveJob.log("[OK] Relaciones encontradas con IA: ${out.size}")
+        return out
     }
 
     /** Resume cada capítulo con el enrutador de IA; si falla, el capítulo queda como estaba. */
