@@ -178,7 +178,10 @@ class ArchiveService : Service() {
                 WebViewFetcher(this, req.timeoutMs, req.blockAds, req.ignoreHttpsErrors, req.browser, log)
             }
             var pages = fetcher.use { c.crawl(it) }
-            if (req.aiSummary && pages.isNotEmpty() && !c.interrupted) pages = summarize(pages)
+            if (req.aiSummary && pages.isNotEmpty() && !c.interrupted) {
+                pages = describeImages(pages, dir)
+                pages = summarize(pages, dir)
+            }
 
             if (pages.isEmpty()) {
                 finalStatus = "No se ha obtenido ninguna página con contenido."
@@ -261,10 +264,40 @@ class ArchiveService : Service() {
     }
 
     /** Resume cada capítulo con el enrutador de IA; si falla, el capítulo queda como estaba. */
-    private fun summarize(pages: List<com.webbookarchiver.core.Page>): List<com.webbookarchiver.core.Page> {
+    /**
+     * Con un modelo local con visión (Gemma 4), lee las imágenes sin texto
+     * alternativo y les pone una descripción (y el texto que contengan).
+     */
+    private fun describeImages(pages: List<com.webbookarchiver.core.Page>, dir: File): List<com.webbookarchiver.core.Page> {
+        val ai = AiEngine.init(this)
+        stopSummaries = false
+        if (!ai.config.describeImages || !ai.local.supportsVision()) return pages
+        ArchiveJob.log("[i] Leyendo las imágenes sin descripción con el modelo local (visión)…")
+        return try {
+            var described = 0
+            val out = com.webbookarchiver.core.llm.ImageDescriber(ai.router, dir).describeAll(
+                pages,
+                onProgress = { done, total ->
+                    described = done
+                    ArchiveJob.setStatus("Leyendo imágenes con IA $done/$total…")
+                    updateProgress("Leyendo imágenes con IA $done/$total", done, total)
+                },
+                cancelled = { stopSummaries },
+            )
+            ArchiveJob.log("[OK] Imágenes descritas: $described")
+            out
+        } catch (e: Exception) {
+            ArchiveJob.log("[!] No se pudieron describir las imágenes: ${e.message?.lineSequence()?.firstOrNull()}")
+            pages
+        }
+    }
+
+    private fun summarize(pages: List<com.webbookarchiver.core.Page>, dir: File): List<com.webbookarchiver.core.Page> {
         stopSummaries = false
         val ai = AiEngine.init(this)
-        val s = com.webbookarchiver.core.llm.Summarizer(ai.router, ai.config.summaryModel)
+        val vision = ai.local.supportsVision()
+        if (vision) ArchiveJob.log("[i] El modelo local tiene visión: los resúmenes tendrán en cuenta las imágenes.")
+        val s = com.webbookarchiver.core.llm.Summarizer(ai.router, ai.config.summaryModel, siteDir = dir, vision = vision)
         ArchiveJob.log("[i] Resumiendo ${pages.size} capítulos con IA…")
         var ok = 0
         var failures = 0

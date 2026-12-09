@@ -3,8 +3,12 @@ package com.webbookarchiver.core.llm
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Mensaje de chat en formato OpenAI (solo texto). */
-data class ChatMessage(val role: String, val content: String)
+/**
+ * Mensaje de chat en formato OpenAI. [images] son rutas de archivos de imagen
+ * (PNG, JPEG, WebP…) que solo ve el modelo local con visión; a los proveedores
+ * de la nube se envía solo el texto.
+ */
+data class ChatMessage(val role: String, val content: String, val images: List<String> = emptyList())
 
 /** Petición de chat normalizada (subconjunto de /v1/chat/completions de OpenAI). */
 data class ChatRequest(
@@ -21,14 +25,21 @@ data class ChatRequest(
      * respondan sin pensar antes, mucho más rápido en el móvil. No se envía a la nube.
      */
     val localThinking: Boolean? = null,
+    /**
+     * Tokens máximos de razonamiento cuando el modelo local piensa (Gemma 4 con
+     * LiteRT-LM lo respeta; llama.cpp no). null = el valor por defecto del motor.
+     */
+    val thinkingBudget: Int? = null,
 ) {
+    val hasImages: Boolean get() = messages.any { it.images.isNotEmpty() }
+
     companion object {
         /** Lee el JSON de una petición OpenAI. Acepta contenido como texto o lista de partes. */
         fun fromJson(o: JSONObject): ChatRequest {
             val arr = o.optJSONArray("messages") ?: throw IllegalArgumentException("falta 'messages'")
             val messages = (0 until arr.length()).map { i ->
                 val m = arr.getJSONObject(i)
-                ChatMessage(m.optString("role", "user"), contentText(m.opt("content")))
+                ChatMessage(m.optString("role", "user"), contentText(m.opt("content")), contentImages(m.opt("content")))
             }
             if (messages.isEmpty()) throw IllegalArgumentException("'messages' está vacío")
             val stop = when (val s = o.opt("stop")) {
@@ -51,6 +62,33 @@ data class ChatRequest(
                 stop = stop,
                 seed = if (o.has("seed") && !o.isNull("seed")) o.getInt("seed") else null,
             )
+        }
+
+        /**
+         * Imágenes de un mensaje OpenAI ({"type":"image_url","image_url":{"url":"data:…"}}).
+         * Las "data:" se guardan en archivos temporales; las rutas locales se aceptan tal cual.
+         */
+        private fun contentImages(c: Any?): List<String> {
+            if (c !is JSONArray) return emptyList()
+            val out = mutableListOf<String>()
+            for (i in 0 until c.length()) {
+                val part = c.optJSONObject(i) ?: continue
+                if (part.optString("type") != "image_url") continue
+                val url = part.optJSONObject("image_url")?.optString("url") ?: part.optString("image_url")
+                when {
+                    url.startsWith("data:") && url.contains(";base64,") -> {
+                        val ext = url.substringAfter("data:image/", "png").substringBefore(';').take(5).ifEmpty { "png" }
+                        val bytes = java.util.Base64.getDecoder().decode(url.substringAfter(";base64,"))
+                        val f = java.io.File.createTempFile("wba-img", ".$ext")
+                        f.deleteOnExit()
+                        f.writeBytes(bytes)
+                        out += f.absolutePath
+                    }
+                    url.startsWith("file://") -> out += url.removePrefix("file://")
+                    url.startsWith("/") -> out += url
+                }
+            }
+            return out
         }
 
         private fun contentText(c: Any?): String = when (c) {
@@ -87,6 +125,8 @@ data class ChatResult(
     val promptTokens: Int = 0,
     val completionTokens: Int = 0,
     val finishReason: String = "stop",
+    /** Razonamiento del modelo (si lo da aparte de la respuesta), para mostrarlo o depurar. */
+    val reasoning: String? = null,
 )
 
 /** Recibe la respuesta en streaming. Devolver false cancela la generación. */

@@ -28,3 +28,18 @@
 -dontwarn java.net.http.**
 -dontwarn org.jsoup.helper.HttpClientExecutor**
 -dontwarn org.jsoup.helper.**
+
+# LiteRT-LM (Gemma 4 en GPU/NPU): el código nativo llama por JNI a sus clases y
+# usa reflexión (kotlin-reflect, gson) con sus nombres.
+-keep class com.google.ai.edge.litertlm.** { *; }
+-keep class com.google.ai.edge.litert.** { *; }
+-keep class org.tensorflow.lite.** { *; }
+-keep @org.tensorflow.lite.annotations.UsedByReflection class *
+-keepclassmembers class * { @org.tensorflow.lite.annotations.UsedByReflection *; }
+-keep class com.google.gson.** { *; }
+-dontwarn com.google.ai.edge.**
+-dontwarn org.tensorflow.lite.**
+-dontwarn kotlinx.coroutines.**
+-dontwarn kotlin.reflect.jvm.internal.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn androidx.annotation.**

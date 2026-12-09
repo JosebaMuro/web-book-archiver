@@ -7,6 +7,7 @@ import android.os.Looper
 import com.webbookarchiver.core.llm.ApiServer
 import com.webbookarchiver.core.llm.LazyLocalModel
 import com.webbookarchiver.core.llm.LocalModel
+import com.webbookarchiver.core.llm.ModelCatalog
 import com.webbookarchiver.core.llm.ModelDownloader
 import com.webbookarchiver.core.llm.ModelEntry
 import com.webbookarchiver.core.llm.Router
@@ -33,7 +34,7 @@ object AiEngine {
     @Volatile private var appContext: Context? = null
     lateinit var config: AiConfig
         private set
-    lateinit var local: LazyLocalModel
+    lateinit var local: LocalEngine
         private set
     lateinit var router: Router
         private set
@@ -44,12 +45,22 @@ object AiEngine {
         val app = context.applicationContext
         appContext = app
         config = AiConfig(app)
-        local = LazyLocalModel(
+        val llama = LazyLocalModel(
             currentFile = { activeModel() },
             contextSize = { config.contextSize },
             threads = { config.threads.takeIf { it > 0 } ?: LocalModel.defaultThreads() },
             // llama.cpp carga aquí las variantes de CPU (libggml-cpu-*.so) que van en el APK.
             backendDir = app.applicationInfo.nativeLibraryDir,
+            log = { log("[IA] $it") },
+        )
+        local = LocalEngine(
+            currentFile = { activeModel() },
+            llama = llama,
+            contextSize = { config.contextSize },
+            accelerator = { config.accelerator },
+            // LiteRT-LM busca aquí las bibliotecas de la NPU y del acelerador GPU.
+            nativeLibDir = app.applicationInfo.nativeLibraryDir,
+            cacheDir = app.cacheDir.path,
             log = { log("[IA] $it") },
         )
         router = Router(config, local)
@@ -62,7 +73,7 @@ object AiEngine {
     }
 
     fun downloadedModels(): List<File> =
-        modelsDir().listFiles { f -> f.isFile && f.name.endsWith(".gguf") }?.sortedBy { it.name }.orEmpty()
+        modelsDir().listFiles { f -> f.isFile && ModelCatalog.isModelFile(f.name) }?.sortedBy { it.name }.orEmpty()
 
     fun activeModel(): File? {
         val name = config.activeModelFile ?: return null

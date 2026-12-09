@@ -138,6 +138,18 @@ class ReasoningTest {
         f.finish()
         assertEquals("Respuesta <b> fin <", out.toString())
     }
+    @Test
+    fun gemma4ThoughtChannelIsSeparated() {
+        val (thought, answer) = Reasoning.split("<|channel>thought\nCuento los pasos<channel|>La respuesta es 4.")
+        assertEquals("Cuento los pasos", thought)
+        assertEquals("La respuesta es 4.", answer)
+        assertEquals(null to "Sin razonar", Reasoning.split("Sin razonar"))
+        val out = StringBuilder()
+        val f = Reasoning.StreamFilter { out.append(it); true }
+        listOf("<|chan", "nel>thought\nmmm<chan", "nel|>\nHola ", "<i>").forEach { f.onToken(it) }
+        f.finish()
+        assertEquals("Hola <i>", out.toString())
+    }
 }
 
 class ReaderTest {

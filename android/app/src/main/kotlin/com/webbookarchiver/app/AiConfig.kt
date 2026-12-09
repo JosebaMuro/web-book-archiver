@@ -143,6 +143,16 @@ class AiConfig(context: Context) : RouterConfig {
         get() = prefs.getInt("hilos", 0) // 0 = automático
         set(v) = prefs.edit().putInt("hilos", v).apply()
 
+    /** Acelerador para los modelos .litertlm: "auto", "gpu", "npu" o "cpu". */
+    var accelerator: String
+        get() = prefs.getString("acelerador", "auto") ?: "auto"
+        set(v) = prefs.edit().putString("acelerador", v).apply()
+
+    /** Describir con IA las imágenes sin texto alternativo al archivar (modelo con visión). */
+    var describeImages: Boolean
+        get() = prefs.getBoolean("describirImagenes", true)
+        set(v) = prefs.edit().putBoolean("describirImagenes", v).apply()
+
     // ------------------------------------------------------------ servidor API
     var apiPort: Int
         get() = prefs.getInt("puerto", ApiServer.DEFAULT_PORT)

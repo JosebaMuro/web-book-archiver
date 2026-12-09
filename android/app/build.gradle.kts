@@ -15,16 +15,31 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 kotlin {
-    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        // LiteRT-LM y kotlinx-coroutines están compilados con un Kotlin más nuevo.
+        freeCompilerArgs.add("-Xskip-metadata-version-check")
+    }
 }
+
+// LiteRT-LM (vendor/litertlm): el classes.jar de cada .aar lo extrae
+// tools/extract_vendor.sh en build/vendor-jars.
+val vendorJars = fileTree(rootProject.file("build/vendor-jars")) { include("*.jar") }
 
 dependencies {
     compileOnly(files(androidJar))
     implementation(project(":core"))
+    implementation(vendorJars)
+    // Dependencias de LiteRT-LM que están en Maven Central.
+    runtimeOnly("com.google.code.gson:gson:2.14.0")
+    runtimeOnly("org.jetbrains.kotlin:kotlin-reflect:2.4.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0") {
+        exclude(group = "org.jetbrains.kotlin")
+    }
 }
 
 // Copia las dependencias de ejecución (core, jsoup, kotlin-stdlib) para d8.
-val collectRuntime by tasks.registering(Copy::class) {
+val collectRuntime by tasks.registering(Sync::class) {
     from(configurations.runtimeClasspath)
     into(layout.buildDirectory.dir("apk-libs"))
 }

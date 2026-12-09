@@ -118,7 +118,10 @@ class ReaderActivity : Activity() {
                     info.text = "No se encuentra el contenido de este libro (crawl_state.json). Vuelve a archivar la web."
                     return@runOnUiThread
                 }
-                reader = Reader(engine.router, loaded, engine.config.readingModel)
+                reader = Reader(
+                    engine.router, loaded, engine.config.readingModel,
+                    siteDir = dir, vision = engine.local.supportsVision(),
+                )
                 chapters.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
                     loaded.mapIndexed { i, p -> "${i + 1}. ${p.title}" })
                 updateInfo()

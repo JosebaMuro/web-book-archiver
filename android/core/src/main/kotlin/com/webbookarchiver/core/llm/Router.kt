@@ -19,6 +19,8 @@ interface LocalModelProvider {
     /** Nombre del modelo local disponible, o null si no hay ninguno descargado. */
     fun availableModelName(): String?
     fun chat(request: ChatRequest, sink: TokenSink?): ChatResult
+    /** true si el modelo local entiende imágenes (Gemma 4 con LiteRT-LM). */
+    fun supportsVision(): Boolean = false
 }
 
 /** Estadísticas de uso por proveedor (en memoria, como el panel de FreeLLMAPI). */
@@ -181,7 +183,12 @@ class Router(
         val attempts = mutableListOf<String>()
         val now = clock()
         // Los que están en pausa se dejan para el final (mejor reintentar que fallar).
-        val ordered = candidates.sortedBy { if ((cooldown[it.publicId] ?: 0L) > now) 1 else 0 }
+        // Con imágenes, primero el modelo local si tiene visión (la nube solo recibe el texto).
+        val visionFirst = request.hasImages && local?.supportsVision() == true
+        val ordered = candidates.sortedWith(
+            compareBy<ChainEntry>({ if (visionFirst && it.providerId != ChainEntry.LOCAL) 1 else 0 })
+                .thenBy { if ((cooldown[it.publicId] ?: 0L) > now) 1 else 0 },
+        )
         for (entry in ordered) {
             var started = false
             val wrapped = sink?.let { s -> TokenSink { t -> started = true; s.onToken(t) } }

@@ -22,6 +22,11 @@ class Reader(
     private val language: String = "español",
     /** Caracteres de contexto que se envían por petición (los modelos locales tienen poco). */
     private val maxContextChars: Int = 7000,
+    /** Tokens máximos de razonamiento del modelo local antes de responder. */
+    private val thinkingBudget: Int = 1024,
+    /** Carpeta del sitio (para leer las imágenes de media/ si el modelo local tiene visión). */
+    private val siteDir: File? = null,
+    private val vision: Boolean = false,
 ) {
     data class Chunk(val chapter: Int, val title: String, val text: String)
 
@@ -66,7 +71,7 @@ class Reader(
         }
     }
 
-    private val summarizer = Summarizer(router, model, language)
+    private val summarizer = Summarizer(router, model, language, siteDir = siteDir, vision = vision)
 
     /**
      * Texto del libro troceado en fragmentos de ~1200 caracteres por capítulo.
@@ -153,11 +158,27 @@ class Reader(
             "Usa solo la información del texto que se te da; si no está, dilo. No inventes.",
     )
 
+    /**
+     * Pide la respuesta dejando pensar al modelo, pero con un tope de razonamiento
+     * ([thinkingBudget]) para que no gaste todo el límite en pensar. Si aun así se
+     * queda sin respuesta (cortada a mitad del razonamiento), repite sin pensar.
+     */
     private fun run(messages: List<ChatMessage>, sink: TokenSink?, maxTokens: Int): ChatResult {
-        val filter = sink?.let { Reasoning.StreamFilter(it) }
-        val r = router.chat(ChatRequest(model = model, messages = messages, stream = sink != null, temperature = 0.3, maxTokens = maxTokens), filter)
-        filter?.finish()
-        return r.copy(text = Reasoning.strip(r.text))
+        fun once(think: Boolean): ChatResult {
+            val filter = sink?.let { Reasoning.StreamFilter(it) }
+            val r = router.chat(
+                ChatRequest(
+                    model = model, messages = messages, stream = sink != null, temperature = 0.3,
+                    maxTokens = maxTokens, localThinking = think, thinkingBudget = if (think) thinkingBudget else null,
+                ),
+                filter,
+            )
+            filter?.finish()
+            val (thought, answer) = Reasoning.split(r.text)
+            return r.copy(text = answer, reasoning = r.reasoning ?: thought)
+        }
+        val r = once(true)
+        return if (r.text.isBlank()) once(false) else r
     }
 
     /** Responde a una pregunta sobre el libro, citando los capítulos usados. */
@@ -212,7 +233,7 @@ class Reader(
         val r = run(
             listOf(
                 system("Explica el texto como a alguien que empieza en el tema: idea principal, puntos importantes y un pequeño glosario de los términos difíciles."),
-                ChatMessage("user", "Capítulo \"${p.title}\":\n\n$text"),
+                ChatMessage("user", "Capítulo \"${p.title}\":\n\n$text" + summarizer.imageNote(p), summarizer.imagesOf(p)),
             ),
             sink, 1800,
         )

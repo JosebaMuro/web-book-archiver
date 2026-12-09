@@ -454,6 +454,21 @@ para entrenar).
 | Otra app no conecta con la API | Comprueba que la API está activa, la URL termina en `/v1` y la clave es el token actual. |
 | «No se pudo abrir el puerto» | Otra app usa el 3001: cambia el puerto. |
 
+#### Gemma 4 acelerado y con visión (1.7.0)
+
+- **Modelo recomendado (★)**: Gemma 4 E4B (3,3 GB, 8 GB de RAM) o Gemma 4 E2B (2,3 GB) si el
+  móvil tiene menos memoria. Van en el formato `.litertlm` del motor **LiteRT-LM** de Google.
+- **Aceleración**: GPU en Google Tensor (Pixel 6 a 10) y Snapdragon 8 Gen (Adreno). En el
+  Tensor G5/G6 aparece además una versión para la **NPU** (experimental). En *Ajustes* puedes
+  forzar GPU, NPU o CPU; si el acelerador elegido falla, la app pasa al siguiente y lo anota en
+  el registro. La pantalla IA muestra el chip detectado y el acelerador en uso.
+- **Visión**: con Gemma 4 activo y «Añadir un resumen con IA», la app lee las imágenes sin
+  texto alternativo (pone una descripción y el texto que contengan) y tiene en cuenta las
+  imágenes en los resúmenes y en «Explicar capítulo». En **Probar › Adjuntar imagen** puedes
+  preguntar sobre una foto o captura.
+- **Razonamiento**: Gemma 4 piensa antes de responder con un tope de tokens; en «Probar» se
+  muestra un extracto de ese razonamiento.
+
 ### 7.7 Navegador integrado: webs difíciles y webs con cuenta (1.3.0)
 
 Sección **Navegador** de la pantalla principal:

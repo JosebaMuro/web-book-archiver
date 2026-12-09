@@ -103,50 +103,77 @@ internal object Scoring {
     }
 }
 
-/** Quita el razonamiento interno (<think>…</think>) que algunos modelos mezclan con la respuesta. */
+/**
+ * Separa el razonamiento interno que algunos modelos mezclan con la respuesta:
+ * <think>…</think> (Qwen3, DeepSeek) y <|channel>thought…<channel|> (Gemma 4).
+ */
 object Reasoning {
-    private val BLOCK = Regex("(?s)<think>.*?</think>\\s*")
+    /** Pares de etiquetas de apertura y cierre del razonamiento. */
+    val TAGS = listOf("<think>" to "</think>", "<|channel>" to "<channel|>")
 
-    fun strip(text: String): String {
-        var t = BLOCK.replace(text, "")
-        // Bloque sin cerrar (respuesta cortada a mitad del razonamiento) o sin la etiqueta de apertura.
-        val open = t.indexOf("<think>")
-        if (open >= 0) t = t.substring(0, open)
-        val close = t.indexOf("</think>")
-        if (close >= 0) t = t.substring(close + "</think>".length)
-        return t.trim()
+    fun strip(text: String): String = split(text).second
+
+    /** (razonamiento, respuesta). El razonamiento es null si no había. */
+    fun split(text: String): Pair<String?, String> {
+        var t = text
+        val thoughts = StringBuilder()
+        for ((open, close) in TAGS) {
+            while (true) {
+                val a = t.indexOf(open)
+                val b = t.indexOf(close)
+                when {
+                    a >= 0 && b > a -> {
+                        thoughts.append(t, a + open.length, b).append('\n')
+                        t = t.substring(0, a) + t.substring(b + close.length).trimStart()
+                    }
+                    // Bloque sin cerrar: respuesta cortada a mitad del razonamiento.
+                    a >= 0 -> { thoughts.append(t, a + open.length, t.length); t = t.substring(0, a); break }
+                    // Cierre sin apertura (la plantilla ya abrió el bloque).
+                    b >= 0 -> { thoughts.append(t, 0, b); t = t.substring(b + close.length); break }
+                    else -> break
+                }
+            }
+        }
+        val r = thoughts.toString().trim().removePrefix("thought").trim()
+        return (r.ifEmpty { null }) to t.trim()
     }
 
-    /** Filtro para streaming: deja pasar solo el texto que está fuera de <think>…</think>. */
+    /** Filtro para streaming: deja pasar solo el texto que está fuera del razonamiento. */
     class StreamFilter(private val out: TokenSink) : TokenSink {
         private val buf = StringBuilder()
-        private var inside = false
+        private var close: String? = null // etiqueta de cierre esperada mientras se está dentro
         private var started = false
+        private val maxOpen = TAGS.maxOf { it.first.length }
 
         override fun onToken(text: String): Boolean {
             buf.append(text)
             val emit = StringBuilder()
             while (true) {
-                if (inside) {
-                    val end = buf.indexOf("</think>")
+                val c = close
+                if (c != null) {
+                    val end = buf.indexOf(c)
                     if (end < 0) {
                         // Se conserva por si la etiqueta llega partida.
-                        if (buf.length > 8) buf.delete(0, buf.length - 8)
+                        if (buf.length > c.length) buf.delete(0, buf.length - c.length)
                         break
                     }
-                    buf.delete(0, end + "</think>".length)
-                    inside = false
+                    buf.delete(0, end + c.length)
+                    close = null
                     while (buf.isNotEmpty() && buf[0].isWhitespace()) buf.deleteCharAt(0)
                 } else {
-                    val start = buf.indexOf("<think>")
-                    if (start >= 0) {
-                        emit.append(buf, 0, start)
-                        buf.delete(0, start + "<think>".length)
-                        inside = true
+                    val hit = TAGS.mapNotNull { (o, cl) -> buf.indexOf(o).takeIf { it >= 0 }?.let { Triple(it, o, cl) } }
+                        .minByOrNull { it.first }
+                    if (hit != null) {
+                        emit.append(buf, 0, hit.first)
+                        buf.delete(0, hit.first + hit.second.length)
+                        close = hit.third
                         continue
                     }
-                    // Puede venir el principio de "<think>": se guarda la cola por si acaso.
-                    val keep = (1..minOf(7, buf.length)).lastOrNull { "<think>".startsWith(buf.substring(buf.length - it)) } ?: 0
+                    // Puede venir el principio de una etiqueta: se guarda la cola por si acaso.
+                    val keep = (1..minOf(maxOpen - 1, buf.length)).lastOrNull { n ->
+                        val tail = buf.substring(buf.length - n)
+                        TAGS.any { it.first.startsWith(tail) }
+                    } ?: 0
                     emit.append(buf, 0, buf.length - keep)
                     buf.delete(0, buf.length - keep)
                     break
@@ -160,9 +187,9 @@ object Reasoning {
             return if (piece.isEmpty()) true else out.onToken(piece)
         }
 
-        /** Texto pendiente al terminar (una cola que al final no era "<think>"). */
+        /** Texto pendiente al terminar (una cola que al final no era una etiqueta). */
         fun finish() {
-            if (!inside && buf.isNotEmpty()) {
+            if (close == null && buf.isNotEmpty()) {
                 out.onToken(buf.toString())
                 buf.setLength(0)
             }

@@ -513,3 +513,29 @@ Pruebas (`gradle :core:test`, ver `android/native/README.md`):
   razonamiento, búsqueda y preguntas sobre el libro. Total `:core`: 69/69.
 | En un móvil real (rendimiento, memoria, servicio, pantalla) | **pendiente**: no hay emulador ni dispositivo en el entorno de compilación |
 
+
+### 7.8 Motor LiteRT-LM, visión y razonamiento (1.7.0)
+
+- **Motores locales**: `app/LocalEngine.kt` elige según la extensión del modelo activo:
+  `.gguf` → llama.cpp (CPU, `LazyLocalModel`); `.litertlm` → LiteRT-LM (`app/LiteRtModel.kt`).
+  `LiteRtModel.load` prueba los aceleradores en orden (auto: NPU si el archivo es para la NPU
+  de este chip, si no GPU; siempre CPU como reserva). La visión va en la GPU.
+- **Biblioteca**: `android/vendor/litertlm/` (litertlm-android 0.20.1, litert 2.4.1; Apache
+  2.0) traída del Maven de Google por el workflow `vendor-litertlm` (rama `vendor/litertlm`).
+  `tools/extract_vendor.sh` saca `classes.jar` (con `tools/retarget_jar.py`: LiteRT-LM viene
+  compilado para Java 25 y R8 8.6 solo lee hasta Java 21) y las `.so` arm64-v8a. El módulo
+  `:app` compila con `-Xskip-metadata-version-check` (metadatos Kotlin 2.4). Manifiesto:
+  `uses-native-library` de OpenCL (opcional). R8: `-keep com.google.ai.edge.**`.
+- **Catálogo** (`core/llm/Models.kt`): `ModelEntry.engine`, `vision`, `npuChip`;
+  `ModelCatalog.recommended(chip, ram)` y `forDevice(chip)` (los de NPU solo en su chip, con
+  `Build.SOC_MODEL`). Predeterminado `gemma4-e4b` (variante `-gpu`).
+- **Visión**: `ChatMessage.images` (rutas). `ChatRequest.fromJson` convierte `image_url`
+  `data:` en archivos temporales. El enrutador pone primero el modelo local si la petición
+  lleva imágenes y `LocalModelProvider.supportsVision()`; a la nube solo va el texto.
+  `Summarizer(siteDir, vision)` adjunta hasta 2 imágenes ≥ 6 KB por capítulo;
+  `ImageDescriber` rellena `Block.alt` (máx. 40 imágenes, modelo "local").
+- **Razonamiento**: `Reasoning.split` separa `<think>…</think>` y `<|channel>…<channel|>`
+  (Gemma 4); en LiteRT-LM el canal `thought` llega aparte (`ChatResult.reasoning`).
+  `ChatRequest.thinkingBudget` → `ThinkingConfig`. `Reader` piensa con tope de 1024 tokens y,
+  si la respuesta queda vacía, repite sin pensar. Resúmenes y relaciones del grafo, sin pensar
+  (velocidad).

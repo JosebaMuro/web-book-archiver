@@ -11,3 +11,5 @@ android/graphics/Insets.left
 android/graphics/Insets.top
 android/graphics/Insets.right
 android/graphics/Insets.bottom
+android/os/Build.SOC_MANUFACTURER
+android/os/Build.SOC_MODEL

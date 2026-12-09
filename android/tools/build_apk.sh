@@ -29,6 +29,9 @@ for f in "$ANDROID_JAR" "$BT/aapt2" "$BT/zipalign" "$BT/apksigner" "$BT/lib/d8.j
   [[ -e "$f" ]] || { echo "Falta $f (instala platforms;android-$PLATFORM y build-tools;$BT_VER)" >&2; exit 1; }
 done
 
+echo "==> 0/6 Bibliotecas de vendor/ (LiteRT-LM)"
+bash "$HERE/tools/extract_vendor.sh"
+
 echo "==> 1/6 Pruebas y compilación Kotlin (Gradle)"
 TASKS=(":app:jar")
 [[ "${WBA_SKIP_TESTS:-0}" == "1" ]] || TASKS=(":core:test" "${TASKS[@]}")
@@ -74,6 +77,12 @@ JNI="${WBA_JNI_LIBS:-$HERE/build/jniLibs}"
 if compgen -G "$JNI/*/libwbllama.so" >/dev/null; then
   rm -rf "$OUT/native" && mkdir -p "$OUT/native/lib"
   for abi_dir in "$JNI"/*/; do
+    abi="$(basename "$abi_dir")"
+    mkdir -p "$OUT/native/lib/$abi" && cp "$abi_dir"*.so "$OUT/native/lib/$abi/"
+  done
+  # LiteRT-LM (Gemma 4 en GPU/NPU): solo arm64-v8a, la arquitectura de los móviles con Tensor o Snapdragon.
+  for abi_dir in "$HERE/build/vendor-jni"/*/; do
+    [[ -d "$abi_dir" ]] || continue
     abi="$(basename "$abi_dir")"
     mkdir -p "$OUT/native/lib/$abi" && cp "$abi_dir"*.so "$OUT/native/lib/$abi/"
   done

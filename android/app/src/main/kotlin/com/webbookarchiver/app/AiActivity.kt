@@ -53,9 +53,13 @@ class AiActivity : Activity(), AiEngine.Listener {
     private lateinit var logText: TextView
     @Volatile private var chatThread: Thread? = null
     @Volatile private var chatCancel = false
+    /** Imagen adjunta a la pregunta de prueba (copiada a la caché). */
+    @Volatile private var chatImage: File? = null
+    private lateinit var chatImageText: TextView
 
     companion object {
         private const val REQ_IMPORT = 30
+        private const val REQ_IMAGE = 31
     }
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
@@ -127,12 +131,13 @@ class AiActivity : Activity(), AiEngine.Listener {
 
         // --- Modelo local
         root.addView(section("Modelo local"))
+        root.addView(label("Chip: ${LocalEngine.chipLabel()}").apply { textSize = 12f })
         activeText = label("")
         root.addView(activeText)
         modelsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(modelsBox)
         root.addView(hrow(
-            small("Importar archivo .gguf") { importModel() },
+            small("Importar .gguf/.litertlm") { importModel() },
             small("Descargar desde URL") { downloadFromUrl() },
             small("Ajustes") { localSettings() },
         ))
@@ -184,7 +189,9 @@ class AiActivity : Activity(), AiEngine.Listener {
         }
         root.addView(chatInput)
         chatSend = small("Enviar") { sendChat() }
-        root.addView(hrow(chatSend, small("Detener") { stopChat() }))
+        root.addView(hrow(chatSend, small("Detener") { stopChat() }, small("Adjuntar imagen") { pickImage() }))
+        chatImageText = label("").apply { textSize = 12f }
+        root.addView(chatImageText)
         chatOutput = TextView(this).apply {
             setTextIsSelectable(true)
             setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -202,7 +209,8 @@ class AiActivity : Activity(), AiEngine.Listener {
 
         root.addView(label(
             "El enrutador está basado en la idea de FreeLLMAPI (licencia MIT, © Tashfeen Ahmed), reescrito en Kotlin. " +
-                "El motor local es llama.cpp (MIT). Cada modelo tiene su propia licencia.",
+                "Motores locales: LiteRT-LM de Google (Apache 2.0) en la GPU/NPU para Gemma 4, y llama.cpp (MIT) en la CPU " +
+                "para los modelos GGUF. Cada modelo tiene su propia licencia.",
         ).apply { textSize = 11f })
 
         return ScrollView(this).apply { addView(root) }
@@ -212,20 +220,24 @@ class AiActivity : Activity(), AiEngine.Listener {
     private fun refreshModels() {
         val active = engine.activeModel()
         val ram = engine.totalRamMb()
+        val chip = LocalEngine.chip()
+        val best = ModelCatalog.recommended(chip, ram)
         activeText.text = if (active != null) {
-            "Activo: ${active.name} (${mb(active.length())})" + if (engine.local.isLoaded) " · cargado en memoria" else ""
+            val motor = ModelCatalog.engineOf(active.name)
+            "Activo: ${active.name} (${mb(active.length())}) · motor $motor" +
+                (engine.local.acceleratorInUse?.let { " · cargado en $it" } ?: "")
         } else {
-            "Ningún modelo local activo. Descarga uno (se recomienda Qwen2.5 1.5B). Tu móvil tiene ${ram / 1024.0} GB de RAM."
+            "Ningún modelo local activo. Se recomienda ${best.name}. Tu móvil tiene ${ram / 1024.0} GB de RAM."
                 .replace(Regex("(\\d+\\.\\d)\\d+ GB"), "$1 GB")
         }
         modelsBox.removeAllViews()
         val d = AiEngine.download
         val downloaded = engine.downloadedModels()
-        for (m in ModelCatalog.BY_REASONING) {
+        for (m in ModelCatalog.forDevice(chip)) {
             val file = File(engine.modelsDir(), m.fileName)
             val isDownloading = d != null && !d.finished && d.fileName == m.fileName
             val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
-            box.addView(label(m.name, bold = true))
+            box.addView(label((if (m.id == best.id) "★ " else "") + m.name, bold = true))
             val warn = if (ram in 1 until m.minRamMb) " ⚠ puede ir muy lento o no caber en la memoria de este móvil." else ""
             box.addView(label("${m.description} ${mb(m.sizeBytes)} · licencia ${m.license}.$warn").apply { textSize = 12f })
             val buttons = hrow()
@@ -292,16 +304,17 @@ class AiActivity : Activity(), AiEngine.Listener {
     @Deprecated("API de actividades clásica")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQ_IMPORT || resultCode != RESULT_OK) return
+        if ((requestCode != REQ_IMPORT && requestCode != REQ_IMAGE) || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
+        if (requestCode == REQ_IMAGE) return attachImage(uri)
         val name = (queryName(uri) ?: "importado.gguf").replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .let { if (it.endsWith(".gguf", true)) it else "$it.gguf" }
+            .let { if (ModelCatalog.isModelFile(it)) it else "$it.gguf" }
         Toast.makeText(this, "Copiando $name…", Toast.LENGTH_SHORT).show()
         Thread {
             val dest = File(engine.modelsDir(), name)
             try {
                 contentResolver.openInputStream(uri)!!.use { input -> dest.outputStream().use { input.copyTo(it, 1 shl 20) } }
-                if (!ModelDownloader.isGguf(dest)) {
+                if (dest.name.endsWith(".gguf") && !ModelDownloader.isGguf(dest)) {
                     dest.delete()
                     AiEngine.log("[IA] $name no es un modelo GGUF.")
                 } else {
@@ -359,10 +372,23 @@ class AiActivity : Activity(), AiEngine.Listener {
             isChecked = cfg.preferLocal()
         }
         val localInAuto = CheckBox(this).apply { text = "Permitir el modelo local en \"auto\""; isChecked = cfg.localInAuto }
+        val accValues = listOf("auto", "gpu", "npu", "cpu")
+        val accLabels = listOf("Automático (NPU si el modelo es para este chip, si no GPU)", "GPU", "NPU (experimental)", "CPU")
+        val acc = Spinner(this).apply {
+            adapter = ArrayAdapter(this@AiActivity, android.R.layout.simple_spinner_dropdown_item, accLabels)
+            setSelection(accValues.indexOf(cfg.accelerator).coerceAtLeast(0))
+        }
+        val describe = CheckBox(this).apply {
+            text = "Al archivar con IA, describir las imágenes que no traen texto alternativo (modelos con visión)"
+            isChecked = cfg.describeImages
+        }
         box.addView(label("Contexto (memoria de la conversación; más = más RAM)"))
         box.addView(ctx)
         box.addView(label("Hilos de CPU"))
         box.addView(threads)
+        box.addView(label("Acelerador para Gemma 4 (LiteRT-LM)"))
+        box.addView(acc)
+        box.addView(describe)
         box.addView(preferLocal)
         box.addView(localInAuto)
         AlertDialog.Builder(this)
@@ -373,6 +399,8 @@ class AiActivity : Activity(), AiEngine.Listener {
                 cfg.threads = threads.text.toString().toIntOrNull()?.coerceIn(1, 16) ?: 0
                 cfg.setPreferLocal(preferLocal.isChecked)
                 cfg.localInAuto = localInAuto.isChecked
+                cfg.accelerator = accValues[acc.selectedItemPosition]
+                cfg.describeImages = describe.isChecked
                 Thread { engine.local.unload() }.start()
                 AiEngine.changed()
             }
@@ -606,14 +634,21 @@ class AiActivity : Activity(), AiEngine.Listener {
                     runOnUiThread { chatOutput.append(piece) }
                     !chatCancel
                 }
+                val images = listOfNotNull(chatImage?.absolutePath)
                 val r = engine.router.chat(
-                    ChatRequest(model = model, messages = listOf(ChatMessage("user", q)), stream = true, maxTokens = 1500),
+                    ChatRequest(
+                        model = model, messages = listOf(ChatMessage("user", q, images)), stream = true,
+                        maxTokens = 1500, thinkingBudget = 1024,
+                    ),
                     filter,
                 )
                 filter.finish()
                 val secs = (System.currentTimeMillis() - t0) / 1000.0
                 val speed = if (r.completionTokens > 0 && secs > 0) " · %.1f tokens/s".format(r.completionTokens / secs) else ""
-                "\n\n— ${r.model}, %.1f s$speed".format(secs)
+                val thought = (r.reasoning ?: Reasoning.split(r.text).first)?.let {
+                    "\n\nRazonamiento (${it.length} caracteres): " + (if (it.length > 700) it.take(700) + "…" else it)
+                } ?: ""
+                "$thought\n\n— ${r.model}, %.1f s$speed".format(secs)
             } catch (e: Exception) {
                 "\n\n✗ ${e.message}"
             }
@@ -624,6 +659,33 @@ class AiActivity : Activity(), AiEngine.Listener {
             }
             chatThread = null
         }, "chat-prueba").apply { start() }
+    }
+
+    private fun pickImage() {
+        if (chatImage != null) {
+            chatImage = null
+            chatImageText.text = ""
+            return
+        }
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+        try {
+            startActivityForResult(i, REQ_IMAGE)
+        } catch (_: Exception) {
+            Toast.makeText(this, "No hay un selector de archivos disponible", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun attachImage(uri: Uri) {
+        val ext = (queryName(uri)?.substringAfterLast('.', "jpg") ?: "jpg").lowercase().take(5)
+        val dest = File(cacheDir, "pregunta.$ext")
+        try {
+            contentResolver.openInputStream(uri)!!.use { input -> dest.outputStream().use { input.copyTo(it) } }
+            chatImage = dest
+            chatImageText.text = "Imagen adjunta: ${queryName(uri) ?: dest.name} (pulsa «Adjuntar imagen» otra vez para quitarla). " +
+                if (engine.local.supportsVision()) "" else "El modelo local activo no tiene visión: usa Gemma 4."
+        } catch (e: Exception) {
+            Toast.makeText(this, "No se pudo leer la imagen: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun stopChat() {

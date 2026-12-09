@@ -106,7 +106,7 @@ class AiService : Service() {
                         AiEngine.changed()
                     }
                 }
-                if (!ModelDownloader.isGguf(dest)) {
+                if (dest.name.endsWith(".gguf") && !ModelDownloader.isGguf(dest)) {
                     dest.delete()
                     throw IllegalStateException("el archivo descargado no es un modelo GGUF")
                 }
@@ -132,7 +132,7 @@ class AiService : Service() {
     private fun fileNameFromUrl(url: String): String {
         val raw = url.substringBefore('?').substringAfterLast('/').ifEmpty { "modelo.gguf" }
         val safe = raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        return if (safe.endsWith(".gguf", ignoreCase = true)) safe else "$safe.gguf"
+        return if (ModelCatalog.isModelFile(safe)) safe else "$safe.gguf"
     }
 
     private fun acquireWake() {

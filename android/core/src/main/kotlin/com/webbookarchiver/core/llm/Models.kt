@@ -24,7 +24,18 @@ data class ModelEntry(
     val reasoning: Int = 0,
     /** Piensa antes de responder (más lento, mejor comprensión). */
     val thinking: Boolean = false,
-)
+    /** Motor que lo ejecuta: llama.cpp (GGUF, CPU) o LiteRT-LM (.litertlm, GPU/NPU). */
+    val engine: String = ENGINE_LLAMA,
+    /** Entiende imágenes. */
+    val vision: Boolean = false,
+    /** Compilado para la NPU de un chip concreto (p. ej. "Tensor G5"); null = cualquier móvil. */
+    val npuChip: String? = null,
+) {
+    companion object {
+        const val ENGINE_LLAMA = "llama.cpp"
+        const val ENGINE_LITERT = "LiteRT-LM"
+    }
+}
 
 object ModelCatalog {
     private fun hf(repo: String, file: String) = "https://huggingface.co/$repo/resolve/main/$file?download=true"
@@ -32,6 +43,42 @@ object ModelCatalog {
     // Tamaños y SHA-256 comprobados en la API de Hugging Face (dic. 2026).
     // La lista se muestra ordenada por capacidad de razonamiento.
     val ALL = listOf(
+        // Gemma 4 en el formato propio de LiteRT-LM (.litertlm). La variante "-gpu"
+        // es la optimizada para la GPU de los móviles (Tensor: Mali/PowerVR; Snapdragon:
+        // Adreno). Entienden texto, imágenes y audio y pueden pensar antes de responder.
+        ModelEntry(
+            "gemma4-e4b", "Gemma 4 E4B · visión · razona · GPU",
+            "Predeterminado. El 4B con mejor razonamiento: lee imágenes y capturas, piensa antes de responder " +
+                "y va acelerado en la GPU (Google Tensor, Snapdragon 8 Gen). Necesita 8 GB de RAM.",
+            hf("litert-community/gemma-4-E4B-it-litert-lm", "gemma-4-E4B-it-gpu.litertlm"),
+            "gemma-4-E4B-it-gpu.litertlm", 3_310_938_740,
+            "ea168f5a601b543e02712f9381f26b06ddc7d4cbe2406410387c82d69b995a60", 7168, "Apache-2.0",
+            reasoning = 80, thinking = true, engine = ModelEntry.ENGINE_LITERT, vision = true,
+        ),
+        ModelEntry(
+            "gemma4-e2b", "Gemma 4 E2B · visión · razona · GPU",
+            "Versión ligera de Gemma 4 para móviles con 6 GB de RAM: también lee imágenes y razona.",
+            hf("litert-community/gemma-4-E2B-it-litert-lm", "gemma-4-E2B-it-gpu.litertlm"),
+            "gemma-4-E2B-it-gpu.litertlm", 2_340_870_772,
+            "d3cfec6ae2e027a994e51366d44dbf522ec7531a4a35fbbfcd3e9cc9b927afc1", 5120, "Apache-2.0",
+            reasoning = 66, thinking = true, engine = ModelEntry.ENGINE_LITERT, vision = true,
+        ),
+        ModelEntry(
+            "gemma4-e2b-tensor-g5", "Gemma 4 E2B · NPU Tensor G5 (Pixel 10)",
+            "Compilado para la NPU (TPU) del Google Tensor G5. Experimental: si la NPU no arranca se usa la GPU.",
+            hf("litert-community/gemma-4-E2B-it-litert-lm", "gemma-4-E2B-it_Google_Tensor_G5.litertlm"),
+            "gemma-4-E2B-it_Google_Tensor_G5.litertlm", 3_206_299_658,
+            "72d056066f34362adcecf6b76995de67ad899f6f33dfe9079593c1acd2984191", 5120, "Apache-2.0",
+            reasoning = 65, thinking = true, engine = ModelEntry.ENGINE_LITERT, vision = true, npuChip = "Tensor G5",
+        ),
+        ModelEntry(
+            "gemma4-e2b-tensor-g6", "Gemma 4 E2B · NPU Tensor G6",
+            "Compilado para la NPU (TPU) del Google Tensor G6. Experimental: si la NPU no arranca se usa la GPU.",
+            hf("litert-community/gemma-4-E2B-it-litert-lm", "gemma-4-E2B-it_Google_Tensor_G6.litertlm"),
+            "gemma-4-E2B-it_Google_Tensor_G6.litertlm", 3_453_960_202,
+            "d6cbe8d625f4965a8c32565f65ae774d19598d0d967a4c2101a7e04988daaf58", 5120, "Apache-2.0",
+            reasoning = 65, thinking = true, engine = ModelEntry.ENGINE_LITERT, vision = true, npuChip = "Tensor G6",
+        ),
         ModelEntry(
             "qwen3-1.7b", "Qwen3 1.7B (Q4_K_M) · razona",
             "Recomendado para comprender: piensa antes de responder (más lento). Buen español.",
@@ -85,7 +132,28 @@ object ModelCatalog {
     /** Ordenados de mejor a peor razonamiento. */
     val BY_REASONING: List<ModelEntry> get() = ALL.sortedByDescending { it.reasoning }
 
+    /** Modelo predeterminado (el 4B con mejor razonamiento y visión). */
+    const val DEFAULT_ID = "gemma4-e4b"
+
     fun byId(id: String) = ALL.firstOrNull { it.id == id }
+    fun byFileName(name: String) = ALL.firstOrNull { it.fileName == name }
+
+    /** Modelos que tiene sentido ofrecer en este móvil (los de NPU, solo en su chip). */
+    fun forDevice(chip: String?): List<ModelEntry> =
+        BY_REASONING.filter { it.npuChip == null || (chip != null && chip.contains(it.npuChip, ignoreCase = true)) }
+
+    /**
+     * El mejor modelo para este móvil: el de más razonamiento que cabe en la RAM,
+     * con prioridad para Gemma 4 E4B (visión y GPU).
+     */
+    fun recommended(chip: String?, ramMb: Long): ModelEntry {
+        val fits = forDevice(chip).filter { it.npuChip == null && it.minRamMb <= ramMb }
+        return fits.firstOrNull() ?: ALL.first { it.id == "qwen2.5-0.5b" }
+    }
+
+    /** Archivos de modelo que reconoce la app. */
+    fun isModelFile(name: String) = name.endsWith(".gguf") || name.endsWith(".litertlm")
+    fun engineOf(name: String) = if (name.endsWith(".litertlm")) ModelEntry.ENGINE_LITERT else ModelEntry.ENGINE_LLAMA
 }
 
 /** Progreso de una descarga. [total] es -1 si no se conoce. */
