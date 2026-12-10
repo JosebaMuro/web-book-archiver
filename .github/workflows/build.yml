@@ -215,7 +215,9 @@ jobs:
           Get-ChildItem "C:\Program Files\Web Book Archiver" | Select-Object Name, Length
           "ficheros instalados: $((Get-ChildItem -Recurse -File 'C:\Program Files\Web Book Archiver').Count)"
           $n = (Get-ChildItem -Recurse -File 'C:\Program Files\Web Book Archiver').Count
-          if (!(Test-Path 'C:\Program Files\Web Book Archiver\web-book-archiver-gui.exe') -or !(Test-Path 'C:\Program Files\Web Book Archiver\_internal\python312.dll')) { Write-Error "faltan ficheros tras actualizar ($n)"; exit 1 }
+          if (!(Test-Path 'C:\Program Files\Web Book Archiver\web-book-archiver-gui.exe') -or !(Test-Path 'C:\Program Files\Web Book Archiver\_internal\python312.dll')) {
+            Select-String -Path new.log -Pattern 'web-book-archiver-gui.exe|python312.dll|RemoveExistingProducts|Action start|Won.t|Disallowing|Component:' | Select-Object -First 200 | ForEach-Object { $_.Line }
+            Write-Error "faltan ficheros tras actualizar ($n)"; exit 1 }
       - name: Arrancar el programa instalado
         shell: pwsh
         run: |
