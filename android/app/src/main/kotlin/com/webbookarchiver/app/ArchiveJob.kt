@@ -17,6 +17,8 @@ data class JobRequest(
     val makeGraph: Boolean = false,
     /** Fascículos de como mucho estos MB (aprox.) para EPUB y PDF; 0 = un solo libro. */
     val volumeMb: Double = 500.0,
+    /** Espacio máximo de la carpeta del archivo (MB), libros incluidos; 0 = sin límite. */
+    val storageLimitMb: Double = 5120.0,
     val blockAds: Boolean,
     val ignoreHttpsErrors: Boolean,
     val copyToDownloads: Boolean,

@@ -75,6 +75,18 @@ class CrawlerTest {
     }
 
     @Test
+    fun storageLimitStopsCrawlAndKeepsPages() {
+        val logs = mutableListOf<String>()
+        val c = make(site.url + "/", log = { logs += it }) { it.copy(maxPages = 10, maxStorageMb = 0.002) }
+        val pages = StaticFetcher().use { c.crawl(it) }
+        assertTrue(c.storageFull)
+        assertFalse(c.interrupted)
+        assertTrue(pages.size in 1..2)
+        assertTrue(logs.any { "límite de almacenamiento" in it })
+        assertTrue(Storage.dirSize(tmp) > 0)
+    }
+
+    @Test
     fun prefixAndDepth() {
         val pages = crawl(site.url + "/docs/intro.html") { it.copy(pathPrefix = "/docs/") }
         assertEquals(listOf(site.url + "/docs/intro.html", site.url + "/docs/avanzado.html"), pages.map { it.url })

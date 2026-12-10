@@ -61,6 +61,9 @@ class ArchiveService : Service() {
     private var lastNotify = 0L
     /** Copias temporales de las páginas con descripciones o resúmenes de la IA. */
     private val aiStores = java.util.concurrent.CopyOnWriteArrayList<com.webbookarchiver.core.PageStore>()
+    /** Límite de almacenamiento del trabajo en curso (0 = sin límite). */
+    private var storageLimitBytes = 0L
+    @Volatile private var jobDir: File? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -162,6 +165,7 @@ class ArchiveService : Service() {
             val prefix = Urls.normalizePrefix(req.options.pathPrefix)
             val dir = File(archivesRoot(this), Urls.slugify(netloc + prefix))
             outDir = dir
+            jobDir = dir
             log("[i] Carpeta de trabajo: ${dir.absolutePath}")
             // Presupuesto de memoria según la RAM libre ahora mismo: las páginas van a disco
             // en cuanto se descargan y en memoria solo queda lo que cabe en él.
@@ -171,7 +175,13 @@ class ArchiveService : Service() {
                     "(escribe «/» en «Prefijo de ruta» para recorrerlas todas)")
             }
 
-            val c = Crawler(req.options, dir, log = log, onProgress = { p ->
+            if (req.storageLimitMb > 0) {
+                log("[i] Límite de almacenamiento: ${(req.storageLimitMb / 1024).let { "%.1f".format(it) }} GB para esta web " +
+                    "(la mitad para lo descargado y el resto para EPUB, PDF y grafo).")
+            }
+            storageLimitBytes = if (req.storageLimitMb > 0) (req.storageLimitMb * 1024 * 1024).toLong() else 0L
+            val options = req.options.copy(maxStorageMb = req.storageLimitMb.takeIf { it > 0 })
+            val c = Crawler(options, dir, log = log, onProgress = { p ->
                 ArchiveJob.progress(p.pages, p.maxPages, p.queued, p.currentUrl, p.pending, p.visited)
                 val limit = if (p.maxPages > 0) "/${p.maxPages}" else " (todo el dominio)"
                 updateProgress("${p.pages}$limit páginas · ${p.queued} en cola", p.pages, p.maxPages)
@@ -232,7 +242,10 @@ class ArchiveService : Service() {
                     try {
                         var graph = com.webbookarchiver.core.Graph.build(pages, title)
                         if (req.aiSummary && !c.interrupted) graph = com.webbookarchiver.core.Graph.withRelations(graph, extractRelations(pages))
-                        val files = com.webbookarchiver.core.Graph.writeFiles(graph, dir, base, c.mediaDir)
+                        val mediaFits = storageLimitBytes <= 0 ||
+                            com.webbookarchiver.core.Storage.dirSize(dir) + com.webbookarchiver.core.Storage.dirSize(c.mediaDir) <= storageLimitBytes
+                        if (!mediaFits) log("[i] El .zip del grafo va sin copia de media/ para no pasar del límite de almacenamiento.")
+                        val files = com.webbookarchiver.core.Graph.writeFiles(graph, dir, base, c.mediaDir, includeMedia = mediaFits)
                         val media = graph.nodes.count { it.type == "media" }
                         log("[OK] Grafo generado: ${graph.nodes.size} nodos, ${graph.edges.size} relaciones, $media archivos multimedia")
                         outputs += OutputFile(files[0], "text/html", false)
@@ -244,7 +257,11 @@ class ArchiveService : Service() {
                     }
                 }
                 if (outputs.any { it.downloadsCopy }) log("[i] Copia guardada en Descargas/${Downloads.FOLDER}")
-                val stopped = if (c.interrupted) " (detenido; puedes reanudarlo)" else ""
+                val stopped = when {
+                    c.interrupted -> " (detenido; puedes reanudarlo)"
+                    c.storageFull -> " (parado por el límite de almacenamiento)"
+                    else -> ""
+                }
                 finalStatus = "Listo: ${pages.size} páginas$stopped."
             }
         } catch (e: OutOfMemoryError) {
@@ -285,6 +302,19 @@ class ArchiveService : Service() {
             val vTitle = com.webbookarchiver.core.Volumes.title(title, n, total, first, last)
             val stem = com.webbookarchiver.core.Volumes.stem(base, n, total)
             val tag = if (total > 1) " (fascículo $n de $total)" else ""
+            if (storageLimitBytes > 0) {
+                val dir = jobDir!!
+                val used = com.webbookarchiver.core.Storage.dirSize(dir)
+                val seen = mutableSetOf<String>()
+                val estimate = vol.sumOf { com.webbookarchiver.core.Volumes.estimatePageBytes(it, File(dir, "media"), seen) }
+                if (used + estimate > storageLimitBytes) {
+                    ArchiveJob.log("[!] El $kind$tag no se genera: pasaría del límite de almacenamiento " +
+                        "(${com.webbookarchiver.core.Storage.mb(used)} MB usados + ~${com.webbookarchiver.core.Storage.mb(estimate)} MB " +
+                        "de ${com.webbookarchiver.core.Storage.mb(storageLimitBytes)} MB).")
+                    first = last + 1
+                    return@forEachIndexed
+                }
+            }
             ArchiveJob.setStatus("Generando $kind$tag…")
             try {
                 val (file, mime) = make(vol, vTitle, stem)

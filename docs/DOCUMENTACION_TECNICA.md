@@ -477,6 +477,12 @@ proceso de Chromium) con webs grandes. Desde la 1.7.4:
   pantalla, no la app.
 - **Lectura con IA**: el índice de búsqueda solo incluye los capítulos que caben en el
   presupuesto.
+- **Almacenamiento (1.7.5)**: `JobRequest.storageLimitMb` (5120 MB) limita la carpeta de
+  cada web. `CrawlOptions.maxStorageMb` × `crawlStorageShare` (0,5) es el tope del rastreo:
+  se mide la carpeta al empezar (`Storage.dirSize`) y se suma cada página y medio; al
+  pasarlo, o con menos de `minFreeDiskMb` (300) libres en el disco, el rastreo para
+  (`Crawler.storageFull`) y se encuaderna lo guardado. Cada fascículo se estima antes
+  (`Volumes.estimatePageBytes`) y se omite si no cabe; el grafo va sin `media/` si no cabe.
 
 ### 7.5 Compilar
 

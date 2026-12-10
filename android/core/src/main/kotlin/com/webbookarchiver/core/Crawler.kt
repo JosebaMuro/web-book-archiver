@@ -24,6 +24,15 @@ data class CrawlOptions(
     val retries: Int = 2,
     /** Pausa base entre reintentos; crece con cada intento y respeta Retry-After. */
     val retryBaseSeconds: Double = 5.0,
+    /**
+     * Espacio máximo (MB) que puede ocupar la carpeta del archivo, libros incluidos;
+     * null o 0 = sin límite. El rastreo usa como mucho [crawlStorageShare] de él y
+     * deja el resto para EPUB, PDF y grafo.
+     */
+    val maxStorageMb: Double? = null,
+    val crawlStorageShare: Double = 0.5,
+    /** Se para si en el disco quedan menos de estos MB libres. */
+    val minFreeDiskMb: Double = 300.0,
 )
 
 /** Progreso que la interfaz muestra mientras se rastrea. */
@@ -89,6 +98,34 @@ class Crawler(
 
     var interrupted = false
         private set
+    /** El rastreo se paró por el límite de almacenamiento o por falta de espacio. */
+    var storageFull = false
+        private set
+
+    private val storageLimit: Long? = options.maxStorageMb?.takeIf { it > 0 }
+        ?.let { (it * 1024 * 1024 * options.crawlStorageShare.coerceIn(0.05, 1.0)).toLong() }
+    private val minFreeBytes = (maxOf(0.0, options.minFreeDiskMb) * 1024 * 1024).toLong()
+    /** Bytes que ocupa la carpeta (se mide al empezar y se suma lo que se escribe). */
+    private var storageUsed = 0L
+
+    /** Bytes que aún se pueden escribir durante el rastreo, o null sin límite. */
+    private fun storageLeft(): Long? {
+        val byLimit = storageLimit?.let { it - storageUsed }
+        val byDisk = if (minFreeBytes > 0) outputDir.usableSpace.takeIf { it > 0 }?.let { it - minFreeBytes } else null
+        return listOfNotNull(byLimit, byDisk).minOrNull()
+    }
+
+    private fun checkStorage(): Boolean {
+        if (storageFull) return false
+        val left = storageLeft() ?: return true
+        if (left > 0) return true
+        storageFull = true
+        val why = if (storageLimit != null && storageUsed >= storageLimit)
+            "se alcanzó el límite de almacenamiento del rastreo (${storageLimit / (1024 * 1024)} MB; el resto queda para los libros)"
+        else "queda poco espacio libre en el dispositivo"
+        log("[!] Se para el rastreo: $why. Se encuadernan las páginas ya guardadas.")
+        return false
+    }
     var engineUsed: String? = null
         private set
 
@@ -231,6 +268,7 @@ class Crawler(
         val key = if (isData) "data:" + Urls.sha256Hex(mediaUrl) else mediaUrl
         downloadedMedia[key]?.let { rel -> if (File(outputDir, rel).exists()) return rel }
         if (key in failedMedia) return null
+        if (!checkStorage()) return null
 
         val tmp = File(mediaDir, ".descarga_${Thread.currentThread().id}.tmp")
         try {
@@ -244,7 +282,9 @@ class Crawler(
                 contentType = decoded.second
             } else {
                 // Directo a disco: un vídeo de cientos de MB nunca pasa entero por la memoria.
-                contentType = fetcher.fetchToFile(mediaUrl, tmp, maxMediaBytes)
+                val left = storageLeft()
+                val max = listOfNotNull(maxMediaBytes, left).minOrNull()
+                contentType = fetcher.fetchToFile(mediaUrl, tmp, max)
             }
             head = tmp.inputStream().use { input -> ByteArray(32).let { b -> b.copyOf(maxOf(0, input.read(b))) } }
             val ext = Media.guessExt(if (isData) "" else mediaUrl, contentType, mediaType, head)
@@ -258,6 +298,7 @@ class Crawler(
             dest.delete()
             if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = true); tmp.delete() }
             val rel = "media/$filename"
+            storageUsed += dest.length()
             downloadedMedia[key] = rel
             return rel
         } catch (e: MediaTooLargeException) {
@@ -341,11 +382,13 @@ class Crawler(
 
         var attempts = 0
         var inProgress: Pair<String, Int>? = null
+        storageUsed = Storage.dirSize(outputDir)
         // Evita bucles infinitos en webs sin contenido (sin límite si se recorre todo el dominio).
         val maxAttempts = if (unlimitedPages) Int.MAX_VALUE else maxPages * 10
         try {
             while (queue.isNotEmpty() && pages.size < maxPages && attempts < maxAttempts) {
                 if (cancelled.get()) throw InterruptedException()
+                if (!checkStorage()) break
                 val (currentUrl, depth) = queue.pollFirst()!!
                 if (currentUrl in visited) continue
                 visited += currentUrl
@@ -396,7 +439,7 @@ class Crawler(
                         log("[=] Contenido duplicado, se omite: $pageUrl")
                     } else {
                         contentHashes += digest
-                        pages.append(Page(pageUrl, depth, extracted.title, extracted.blocks, extracted.links))
+                        storageUsed += pages.append(Page(pageUrl, depth, extracted.title, extracted.blocks, extracted.links))
                         log("[${pages.size}/$limitLabel] (prof. $depth) $pageUrl · ${queue.size} en cola")
                     }
                 } else {
