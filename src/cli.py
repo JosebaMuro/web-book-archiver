@@ -101,9 +101,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--title", default=None, help="Título personalizado para el libro")
     parser.add_argument("--author", default="Web Book Archiver", help="Autor que figurará en los metadatos del EPUB")
-    parser.add_argument("--engine", choices=["auto", "browser", "static"], default="auto",
-                        help="Motor de descarga: browser (Chromium, ejecuta JS), static (sin JS) "
-                             "o auto (Chromium si está disponible) (auto)")
+    parser.add_argument("--engine", choices=["auto", "browser", "firefox", "static"], default="auto",
+                        help="Motor de descarga: browser (Chromium; si no está, Edge/Chrome o Firefox "
+                             "del sistema; ejecuta JS), firefox (Firefox instalado), static (sin JS) "
+                             "o auto (navegador si hay alguno, si no estático) (auto)")
     parser.add_argument("--browser-path", default=os.environ.get("WBA_BROWSER_PATH"),
                         help="Ruta a un ejecutable de Chromium/Chrome ya instalado (o variable WBA_BROWSER_PATH)")
     parser.add_argument("--ignore-robots", action="store_true", help="No respetar robots.txt (úsalo solo con permiso)")

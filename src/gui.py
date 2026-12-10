@@ -130,7 +130,7 @@ class ArchiverWindow:
         ttk.Checkbutton(outs, text="PDF", variable=self.v_pdf).grid(row=0, column=1, sticky="w", padx=PAD)
         ttk.Checkbutton(outs, text="Grafo de conocimiento", variable=self.v_graph).grid(row=0, column=2, sticky="w", padx=PAD)
         ttk.Label(outs, text="Motor:").grid(row=0, column=3, sticky="e", padx=(PAD * 3, PAD))
-        ttk.Combobox(outs, textvariable=self.v_engine, values=("auto", "browser", "static"),
+        ttk.Combobox(outs, textvariable=self.v_engine, values=("auto", "browser", "firefox", "static"),
                      state="readonly", width=9).grid(row=0, column=4, sticky="w")
         ttk.Checkbutton(outs, text="Sin audio/vídeo", variable=self.v_noav).grid(row=1, column=0, sticky="w", pady=(PAD, 0))
         ttk.Checkbutton(outs, text="Empezar de cero (no reanudar)", variable=self.v_restart).grid(
@@ -304,7 +304,7 @@ class ArchiverWindow:
                 self.root.after(300, self._start)
             return
         if self.missing_browser and not self.on_finished and messagebox.askyesno(
-                __app_name__, "El motor Chromium no está instalado y tampoco se encontró Edge ni Chrome.\n\n"
+                __app_name__, "No se encontró ningún navegador (Chromium, Edge, Chrome ni Firefox).\n\n"
                 "¿Descargarlo ahora (unos 150 MB, solo una vez) y volver a archivar?\n"
                 "También puedes elegir el motor «static» (sin JavaScript)."):
             self.retry_after_install = True

@@ -13,18 +13,25 @@ datas = []
 datas += collect_data_files("playwright")          # driver Node.js + paquete JS
 datas += collect_data_files("ebooklib")
 datas += collect_data_files("textual")            # interfaz de terminal (--tui)
+# Selenium (motor Firefox): solo el selenium-manager de esta plataforma; descarga geckodriver.
+_sm_other = ["windows", "macos", "linux-arm64"] if not sys.platform.startswith("win") else ["linux-x86_64", "macos", "linux-arm64"]
+_sel = [d for d in collect_data_files("selenium") if not any(f"/{o}/" in d[0].replace("\\", "/") for o in _sm_other)]
+_is_sm = lambda d: os.path.basename(d[0]).startswith("selenium-manager") and not d[0].endswith((".json", ".txt"))
+datas += [d for d in _sel if not _is_sm(d)]
+sel_binaries = [d for d in _sel if _is_sm(d)]  # ejecutable: va como binario (conserva el permiso +x)
 datas += [(os.path.join(SPECPATH, "icon.png"), ".")]  # icono de la ventana (--gui)
 datas += [(os.path.join(ROOT, "docs"), "docs"), (os.path.join(ROOT, "README.md"), ".")]
 datas += [(os.path.join(SPECPATH, "fonts"), "fonts")]
 datas += [(os.path.join(ROOT, "src", "grafo_viewer.html"), "src")]  # visor del grafo   # DejaVu: PDF sin fuentes del sistema
 hiddenimports = collect_submodules("playwright") + collect_submodules("textual") + [
+    "selenium.webdriver", "selenium.webdriver.firefox.webdriver",
     "src.cli", "src.launch", "src.runner", "src.gui", "src.tui", "tkinter", "tkinter.ttk",
     "tkinter.filedialog", "tkinter.messagebox"]
 
 a = Analysis(
     [os.path.join(ROOT, "main.py")],
     pathex=[ROOT],
-    binaries=[],
+    binaries=sel_binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[os.path.join(SPECPATH, "hooks")],

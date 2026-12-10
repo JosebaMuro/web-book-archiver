@@ -21,6 +21,9 @@ from .extractor import extract_content
 from .fetchers import (
     USER_AGENT,
     BrowserFetcher,
+    FirefoxFetcher,
+    find_firefox,
+    selenium_available,
     FetchError,
     MediaTooLarge,
     StaticFetcher,
@@ -138,7 +141,7 @@ class UniversalDomainCrawler:
         ignore_https_errors: bool = False,
         stop_file: str | os.PathLike | None = None,
     ):
-        if engine not in ("auto", "browser", "static"):
+        if engine not in ("auto", "browser", "firefox", "static"):
             raise ValueError(f"motor desconocido: {engine}")
         self.start_url = normalize_url(start_url)
         parsed = urlparse(self.start_url)
@@ -382,36 +385,59 @@ class UniversalDomainCrawler:
     # ------------------------------------------------------------------ #
     # Motor
     # ------------------------------------------------------------------ #
+    def _open_firefox(self):
+        """Firefox instalado en el sistema, o None si no hay o no arranca."""
+        if not (selenium_available() and find_firefox()):
+            return None
+        ff = FirefoxFetcher(self.timeout_ms, ignore_https_errors=self.ignore_https_errors,
+                            cleaner=self.ad_cleaner)
+        try:
+            ff.__enter__()
+        except Exception as exc:
+            first = str(exc).strip().splitlines()[0] if str(exc).strip() else repr(exc)
+            self.log(f"[!] No se pudo iniciar Firefox ({first}).")
+            ff.__exit__(None, None, None)
+            return None
+        self.log(f"[i] Se usa Firefox del sistema ({ff.firefox_path}).")
+        return ff
+
     def _open_fetcher(self):
         static = StaticFetcher(self.timeout_ms, ignore_https_errors=self.ignore_https_errors)
         if self.engine == "static":
             return static
-        if not playwright_available():
-            if self.engine == "browser":
-                raise RuntimeError("Playwright no está instalado (pip install playwright).")
-            self.log("[!] Playwright no disponible: se usa el motor estático (sin JavaScript).")
-            return static
-        browser = BrowserFetcher(
-            self.timeout_ms, block_ads=self.block_ad_requests, browser_path=self.browser_path,
-            ignore_https_errors=self.ignore_https_errors, cleaner=self.ad_cleaner,
-        )
-        try:
-            browser.__enter__()
-            if browser.system_browser:
-                self.log(f"[i] Chromium de Playwright no instalado: se usa el navegador del sistema ({browser.system_browser}).")
-            return browser
-        except Exception as exc:
-            first_line = str(exc).strip().splitlines()[0] if str(exc).strip() else repr(exc)
-            if self.engine == "browser":
-                raise RuntimeError(
-                    f"No se pudo iniciar Chromium: {first_line}\n"
-                    "    Ejecuta 'web-book-archiver --install-browser' (en la ventana: Herramientas › "
-                    "Instalar Chromium) o indica --browser-path."
-                ) from exc
-            self.log(f"[!] No se pudo iniciar Chromium ({first_line}).")
-            self.log("    Se usa el motor estático (sin JavaScript). Para webs SPA ejecuta "
-                     "'--install-browser' una vez.")
-            return static
+        if self.engine == "firefox":
+            ff = self._open_firefox()
+            if ff is None:
+                raise RuntimeError("No se encontró Firefox o no se pudo iniciar (hace falta conexión "
+                                   "la primera vez para descargar geckodriver).")
+            return ff
+        error = "Playwright no está disponible"
+        if playwright_available():
+            browser = BrowserFetcher(
+                self.timeout_ms, block_ads=self.block_ad_requests, browser_path=self.browser_path,
+                ignore_https_errors=self.ignore_https_errors, cleaner=self.ad_cleaner,
+            )
+            try:
+                browser.__enter__()
+                if browser.system_browser:
+                    self.log(f"[i] Chromium de Playwright no instalado: se usa el navegador del sistema ({browser.system_browser}).")
+                return browser
+            except Exception as exc:
+                error = str(exc).strip().splitlines()[0] if str(exc).strip() else repr(exc)
+        if not self.browser_path:
+            ff = self._open_firefox()
+            if ff is not None:
+                return ff
+        if self.engine == "browser":
+            raise RuntimeError(
+                f"No se pudo iniciar Chromium: {error}\n"
+                "    Ejecuta 'web-book-archiver --install-browser' (en la ventana: Herramientas › "
+                "Instalar Chromium), instala Firefox, Edge o Chrome, o indica --browser-path."
+            )
+        self.log(f"[!] No se pudo iniciar Chromium ({error}).")
+        self.log("    Se usa el motor estático (sin JavaScript). Para webs SPA instala Chromium "
+                 "('--install-browser'), Firefox, Edge o Chrome.")
+        return static
 
     # ------------------------------------------------------------------ #
     # Bucle principal

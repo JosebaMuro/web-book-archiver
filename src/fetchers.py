@@ -16,6 +16,7 @@ import os
 import ssl
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import zlib
@@ -339,6 +340,126 @@ def install_browser(log: Callable[[str], None] = print) -> bool:
         return False
     log("[OK] Chromium instalado.")
     return True
+
+
+# --------------------------------------------------------------------------- #
+# Motor con Firefox instalado (Selenium + geckodriver)
+# --------------------------------------------------------------------------- #
+FIREFOX_SCROLL_JS = """
+const done = arguments[arguments.length - 1];
+if (!document.body) { done(); return; }
+const step = Math.max(350, Math.floor(window.innerHeight * 0.85));
+const maxScroll = Math.min(document.body.scrollHeight, 15000);
+let y = 0;
+const tick = () => {
+    if (y >= maxScroll) { window.scrollTo(0, 0); done(); return; }
+    window.scrollTo(0, y); y += step; setTimeout(tick, 110);
+};
+tick();
+"""
+
+
+def firefox_candidates() -> list[str]:
+    if sys.platform.startswith("win"):
+        roots = [os.environ.get(v) for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
+        rels = [r"Mozilla Firefox\firefox.exe", r"Firefox Developer Edition\firefox.exe",
+                r"Firefox Nightly\firefox.exe", r"Mozilla\Firefox\firefox.exe"]
+        return [os.path.join(root, rel) for rel in rels for root in roots if root]
+    if sys.platform == "darwin":
+        return ["/Applications/Firefox.app/Contents/MacOS/firefox"]
+    import shutil
+    found = [shutil.which(n) for n in ("firefox", "firefox-esr")]
+    return [f for f in found if f] + ["/snap/bin/firefox", "/usr/lib/firefox/firefox"]
+
+
+def find_firefox() -> str | None:
+    for cand in firefox_candidates():
+        if cand and os.path.isfile(cand):
+            return cand
+    return None
+
+
+class FirefoxFetcher:
+    """Renderiza con el Firefox instalado en el sistema (Playwright no puede usar el
+    Firefox oficial). Selenium Manager descarga geckodriver la primera vez y lo guarda
+    en la caché (``~/.cache/selenium``). Los ficheros multimedia se descargan con
+    urllib; la publicidad se quita del HTML con el mismo filtro."""
+
+    name = "browser"
+
+    def __init__(self, timeout_ms: int = 25000, firefox_path: str | None = None,
+                 ignore_https_errors: bool = False, cleaner: AdCleaner | None = None):
+        self.timeout_ms = timeout_ms
+        self.firefox_path = firefox_path or find_firefox()
+        self.ignore_https_errors = ignore_https_errors
+        self.cleaner = cleaner or AdCleaner()
+        self.static = StaticFetcher(timeout_ms, ignore_https_errors=ignore_https_errors)
+        self._driver = None
+        self.system_browser = self.firefox_path
+
+    def __enter__(self) -> "FirefoxFetcher":
+        from selenium import webdriver  # import diferido
+
+        opts = webdriver.FirefoxOptions()
+        opts.add_argument("-headless")
+        opts.page_load_strategy = "eager"
+        opts.accept_insecure_certs = self.ignore_https_errors
+        opts.set_preference("intl.accept_languages", "es-ES, es, en")
+        opts.set_preference("media.autoplay.default", 5)
+        if self.firefox_path:
+            opts.binary_location = self.firefox_path
+        self._driver = webdriver.Firefox(options=opts)
+        self._driver.set_page_load_timeout(max(5, self.timeout_ms // 1000))
+        self._driver.set_script_timeout(30)
+        self._driver.set_window_size(1366, 900)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if self._driver is not None:
+            try:
+                self._driver.quit()
+            except Exception:
+                pass
+        self._driver = None
+
+    def render(self, url: str) -> RenderResult:
+        from selenium.common.exceptions import TimeoutException
+
+        d = self._driver
+        try:
+            try:
+                d.get(url)
+            except TimeoutException:
+                pass  # se usa lo que haya cargado
+            ctype = (d.execute_script("return document.contentType || ''") or "").lower()
+            if ctype and not _is_html_content_type(ctype):
+                return RenderResult(None, d.current_url, error=f"contenido no HTML ({ctype})")
+            time.sleep(1.0)  # margen para las peticiones de la SPA
+            try:
+                d.execute_async_script(FIREFOX_SCROLL_JS)
+                time.sleep(0.35)
+            except Exception:
+                pass
+            sniffed = d.execute_script(
+                "return Array.from(document.querySelectorAll('audio[src],video[src],audio source[src],video source[src]'))"
+                ".map(e => e.src).filter(Boolean)") or []
+            return RenderResult(d.page_source, d.current_url, sniffed_media=list(dict.fromkeys(sniffed)))
+        except Exception as exc:
+            return RenderResult(None, url, error=str(exc).splitlines()[0] if str(exc) else repr(exc))
+
+    def fetch_bytes(self, url: str, max_bytes: int | None = None) -> BytesResult:
+        return self.static.fetch_bytes(url, max_bytes)
+
+    def fetch_text(self, url: str) -> str | None:
+        return self.static.fetch_text(url)
+
+
+def selenium_available() -> bool:
+    try:
+        import selenium.webdriver  # noqa: F401
+        return True
+    except Exception:
+        return False
 
 
 def _is_missing_browser(exc: BaseException) -> bool:

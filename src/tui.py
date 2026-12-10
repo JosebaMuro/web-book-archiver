@@ -69,7 +69,7 @@ class ArchiverTUI(App):
                 yield Checkbox("EPUB", True, id="epub")
                 yield Checkbox("PDF", True, id="pdf")
                 yield Checkbox("Grafo", id="graph")
-                yield Select([("Motor: auto", "auto"), ("Motor: Chromium", "browser"),
+                yield Select([("Motor: auto", "auto"), ("Motor: Chromium", "browser"), ("Motor: Firefox", "firefox"),
                               ("Motor: estático", "static")], value="auto", allow_blank=False, id="engine")
             with Horizontal(classes="row"):
                 yield Label("Opciones:")

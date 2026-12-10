@@ -48,9 +48,10 @@ Los paquetes Linux funcionan en distribuciones con glibc 2.35 o superior
 ### 2.1 El navegador para webs con JavaScript
 
 Para leer webs que se generan con JavaScript, la herramienta usa un Chromium sin ventana.
-Desde la 1.7.2, si no lo has descargado, usa automáticamente el **Edge o Chrome que ya
-tengas instalado** (en Windows, Edge siempre está), o Chromium/Chrome en Linux. Si no hay
-ninguno, se descarga **una sola vez** (unos 150 MB) con *Herramientas › Instalar Chromium*
+Desde la 1.7.2, si no lo has descargado, usa automáticamente el navegador que ya tengas:
+**Edge, Chrome o Brave** y, si no hay ninguno, **Firefox** (en Linux, Chromium, Chrome o
+Firefox). Con el motor **firefox** (`--engine firefox`) se usa siempre Firefox; la primera
+vez descarga geckodriver (unos 3 MB). Si no hay ningún navegador, se descarga **una sola vez** (unos 150 MB) con *Herramientas › Instalar Chromium*
 en la ventana (la propia ventana lo ofrece si hace falta), el botón «Instalar Chromium» de
 la terminal o:
 

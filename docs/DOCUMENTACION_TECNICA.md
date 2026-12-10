@@ -266,7 +266,10 @@ Playwright pone `PLAYWRIGHT_BROWSERS_PATH=0` (navegadores dentro del paquete); e
 único esa carpeta es temporal (`_MEIxxxx`) y Chromium «desaparecía».
 `runtime_env.configure_browsers()` fija la carpeta estándar antes de cargar Playwright. Si
 falta el Chromium de Playwright, `BrowserFetcher` lanza Edge, Chrome, Chromium o Brave del
-sistema (`fetchers.find_system_browser`) con `executable_path`.
+sistema (`fetchers.find_system_browser`) con `executable_path`. Si tampoco hay, o con
+`--engine firefox`, `FirefoxFetcher` usa el Firefox instalado con Selenium (Playwright solo
+admite su Firefox parcheado): Selenium Manager descarga geckodriver a `~/.cache/selenium`;
+los medios se bajan con urllib y la publicidad se filtra en el HTML.
 
 **Chromium no se incluye** (≈ 150 MB por plataforma, y Playwright exige que coincida con su
 versión): se descarga una vez con `--install-browser` en `~/.cache/ms-playwright` o

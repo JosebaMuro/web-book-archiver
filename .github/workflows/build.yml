@@ -63,6 +63,11 @@ jobs:
           WBA_UI_SMOKE=/tmp/tui.txt WBA_UI_SMOKE_OUT=/tmp/t timeout 180 script -qec "web-book-archiver --tui" /dev/null >/dev/null
           cat /tmp/tui.txt; grep -q "tui exit=0" /tmp/tui.txt; test -s /tmp/t/127_0_0_1_8765/127_0_0_1_8765.epub
           desktop-file-validate /usr/share/applications/web-book-archiver*.desktop || true
+      - name: Prueba del motor Firefox
+        run: |
+          which firefox && firefox --version
+          web-book-archiver http://127.0.0.1:8765/ -o /tmp/ff -d 0 --engine firefox | tee /tmp/ff.txt
+          grep -q "Firefox del sistema" /tmp/ff.txt && test -s /tmp/ff/127_0_0_1_8765.pdf
       - name: Código fuente (.zip)
         run: git archive --format=zip --prefix=web-book-archiver-${GITHUB_REF_NAME#v}/ -o dist-packages/web-book-archiver-src.zip HEAD
       - uses: actions/upload-artifact@v4
@@ -128,6 +133,13 @@ jobs:
           dist-onefile\web-book-archiver.exe http://127.0.0.1:8767/ -o eb -d 0 --engine browser 2>&1 | Tee-Object eb.txt
           if (!(Select-String -Quiet -Path eb.txt -Pattern 'navegador del sistema')) { exit 1 }
           if (!(Test-Path eb\127_0_0_1_8767.pdf)) { exit 1 }
+      - name: Prueba del motor Firefox (Firefox instalado en el runner)
+        shell: pwsh
+        run: |
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notlike '*gtk*' }) -join ';'
+          dist-onefile\web-book-archiver.exe http://127.0.0.1:8767/ -o ff -d 0 --engine firefox 2>&1 | Tee-Object ff.txt
+          if (!(Select-String -Quiet -Path ff.txt -Pattern 'Firefox del sistema')) { exit 1 }
+          if (!(Test-Path ff\127_0_0_1_8767.pdf)) { exit 1 }
       - name: Prueba de la terminal (TUI)
         continue-on-error: true
         shell: pwsh
@@ -163,9 +175,48 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: windows-installers, path: out/* }
 
+  msi-install:
+    # Instala el MSI en un Windows real (también como actualización de la release anterior) y lo arranca.
+    needs: msi
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: windows-installers, path: inst }
+      - name: Instalar la versión anterior publicada (para probar la actualización)
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v1.7.1 --pattern "*.msi" --dir prev
+          $msi = (Get-ChildItem prev\*.msi)[0].FullName
+          $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'prev.log' -Wait -PassThru
+          "instalación anterior: $($p.ExitCode)"
+      - name: Instalar el MSI nuevo
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem inst\*.msi)[0].FullName
+          $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'new.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content new.log -Tail 60; exit 1 }
+          Get-ChildItem "C:\Program Files\Web Book Archiver" | Select-Object Name, Length
+      - name: Arrancar el programa instalado
+        shell: pwsh
+        run: |
+          $dir = "C:\Program Files\Web Book Archiver"
+          & "$dir\web-book-archiver.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Start-Process python -ArgumentList '-m','http.server','8768','-d','tests/fixtures/site'
+          Start-Sleep 2
+          & "$dir\web-book-archiver.exe" http://127.0.0.1:8768/ -o "$env:TEMP\mi" -d 0 --engine static
+          if (!(Test-Path "$env:TEMP\mi\127_0_0_1_8768.pdf")) { exit 1 }
+          $env:WBA_UI_SMOKE = "$PWD\gui-msi.txt"; $env:WBA_UI_SMOKE_URL = 'http://127.0.0.1:8768/'; $env:WBA_UI_SMOKE_OUT = "$env:TEMP\mg"
+          $p = Start-Process "$dir\web-book-archiver-gui.exe" -PassThru
+          if (!$p.WaitForExit(240000)) { $p.Kill(); exit 1 }
+          Get-Content gui-msi.txt
+          if (!(Select-String -Quiet -Path gui-msi.txt -Pattern 'gui exit=0')) { exit 1 }
+
   release:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
-    needs: [linux, msi]
+    needs: [linux, msi, msi-install]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
