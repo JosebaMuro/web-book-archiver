@@ -36,6 +36,7 @@ mkdir -p "$DEB/DEBIAN" "$DEB/opt" "$DEB/usr/bin" "$DEB/usr/share/doc/$APP" \
 cp -a "$BIN_DIR" "$DEB/opt/$APP"
 ln -s "/opt/$APP/$APP" "$DEB/usr/bin/$APP"
 cp "$ROOT/README.md" "$ROOT"/docs/*.md "$DEB/usr/share/doc/$APP/"
+cp "$ROOT"/docs/pdf/*.pdf "$DEB/usr/share/doc/$APP/"
 cp "$ROOT/packaging/icon.png" "$DEB/usr/share/icons/hicolor/256x256/apps/$APP.png"
 cp "$ROOT/packaging/linux/$APP.desktop" "$DEB/usr/share/applications/$APP.desktop"
 INSTALLED_KB="$(du -sk "$DEB" | cut -f1)"

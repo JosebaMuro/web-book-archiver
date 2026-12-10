@@ -133,3 +133,4 @@ jobs:
             artifacts/linux/*
             artifacts/windows-installers/*
             android/release/*.apk
+            docs/pdf/*.pdf

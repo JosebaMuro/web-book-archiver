@@ -41,7 +41,9 @@
                   Arguments="/k &quot;set PATH=[INSTALLDIR];%PATH%&amp;&amp; chcp 65001 &gt;nul &amp;&amp; web-book-archiver --help&quot;"
                   WorkingDirectory="PersonalFolder" Icon="AppIcon" />
         <Shortcut Id="ManualShortcut" Name="Manual de usuario"
-                  Target="[INSTALLDIR]_internal\docs\MANUAL_USUARIO.md" />
+                  Target="[INSTALLDIR]_internal\docs\pdf\Manual_de_usuario.pdf" />
+        <Shortcut Id="TechDocShortcut" Name="Documentación técnica"
+                  Target="[INSTALLDIR]_internal\docs\pdf\Documentacion_tecnica.pdf" />
         <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\WebBookArchiver" Name="menu"
                        Type="integer" Value="1" KeyPath="yes" />

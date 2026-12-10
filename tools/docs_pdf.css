@@ -1,0 +1,18 @@
+@page { size: A4; margin: 18mm 16mm 20mm 16mm; }
+body { font-family: "DejaVu Sans", sans-serif; font-size: 10.5pt; line-height: 1.45; color: #1f2328; }
+h1 { font-size: 22pt; border-bottom: 2px solid #2563eb; padding-bottom: 4px; page-break-before: avoid; }
+h2 { font-size: 15pt; color: #1e3a8a; margin-top: 1.4em; page-break-after: avoid; border-bottom: 1px solid #d0d7de; }
+h3 { font-size: 12pt; color: #1e40af; page-break-after: avoid; }
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 9pt; background: #f3f4f6; padding: 0 2px; }
+pre { background: #f3f4f6; padding: 8px; font-size: 8.5pt; white-space: pre-wrap; word-break: break-word; border-radius: 4px; page-break-inside: avoid; }
+pre code { background: none; }
+table { border-collapse: collapse; width: 100%; font-size: 9pt; margin: 0.6em 0; page-break-inside: auto; }
+th, td { border: 1px solid #d0d7de; padding: 4px 6px; vertical-align: top; text-align: left; }
+th { background: #eef2ff; }
+tr { page-break-inside: avoid; }
+nav#TOC { page-break-after: always; }
+nav#TOC ul { list-style: none; padding-left: 1em; }
+.portada { text-align: center; margin-top: 30%; page-break-after: always; }
+.portada h1 { border: none; font-size: 28pt; }
+a { color: #1d4ed8; text-decoration: none; }
+img { max-width: 100%; }
