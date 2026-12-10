@@ -244,13 +244,13 @@ Variable `WBA_BROWSER_PATH`: Chromium alternativo para las pruebas y la CLI.
 | Paquete | Cómo se construye | Probado en |
 |---|---|---|
 | `web-book-archiver-src.zip` | `git archive` | — |
-| `web-book-archiver_1.7.1_amd64.deb` | `packaging/linux/build_linux.sh` (PyInstaller + `dpkg-deb`) | Ubuntu 24.04 limpio: instalar, generar EPUB/PDF, desinstalar |
-| `web-book-archiver-1.7.1-x86_64.AppImage` | ídem (`appimagetool` + runtime type2) | Debian 12 mínimo (sin fuentes) |
-| `web-book-archiver-1.7.1-linux-x86_64.run` | ídem (`makeself`) | Fedora 40, usuario sin privilegios; desinstalación |
-| `web-book-archiver-1.7.1-linux-x86_64.tar.gz` | ídem | — |
-| `web-book-archiver-1.7.1-win64.exe` (un solo fichero) | PyInstaller bajo Wine (`packaging/windows/build_windows_wine.sh`) | Wine 9 |
-| `web-book-archiver-1.7.1-win64.msi` | `wixl` (msitools) sobre la carpeta de PyInstaller | Wine: instalación silenciosa, uso y desinstalación |
-| `web-book-archiver-1.7.1-win64-portable.zip` | carpeta de PyInstaller | Wine |
+| `web-book-archiver_1.7.2_amd64.deb` | `packaging/linux/build_linux.sh` (PyInstaller + `dpkg-deb`) | Ubuntu 24.04 limpio: instalar, generar EPUB/PDF, desinstalar |
+| `web-book-archiver-1.7.2-x86_64.AppImage` | ídem (`appimagetool` + runtime type2) | Debian 12 mínimo (sin fuentes) |
+| `web-book-archiver-1.7.2-linux-x86_64.run` | ídem (`makeself`) | Fedora 40, usuario sin privilegios; desinstalación |
+| `web-book-archiver-1.7.2-linux-x86_64.tar.gz` | ídem | — |
+| `web-book-archiver-1.7.2-win64.exe` (un solo fichero) | PyInstaller bajo Wine (`packaging/windows/build_windows_wine.sh`) | Wine 9 |
+| `web-book-archiver-1.7.2-win64.msi` | `wixl` (msitools) sobre la carpeta de PyInstaller | Wine: instalación silenciosa, uso y desinstalación |
+| `web-book-archiver-1.7.2-win64-portable.zip` | carpeta de PyInstaller | Wine |
 
 Los binarios Linux se compilan en Ubuntu 22.04, por lo que requieren **glibc ≥ 2.35**.
 Incluyen Python, todas las librerías, Pango/HarfBuzz/fontconfig y fuentes DejaVu
@@ -260,6 +260,13 @@ las del sistema: sin ello WeasyPrint fallaba en sistemas sin fuentes).
 Los binarios Windows incluyen las DLL de GTK 3.24.31 (Pango, HarfBuzz, fontconfig) del
 *GTK for Windows Runtime Environment Installer*, recogidas por el hook de PyInstaller de
 WeasyPrint.
+
+**Navegador del sistema y carpeta de Chromium (1.7.2)**: dentro de PyInstaller,
+Playwright pone `PLAYWRIGHT_BROWSERS_PATH=0` (navegadores dentro del paquete); en el `.exe`
+único esa carpeta es temporal (`_MEIxxxx`) y Chromium «desaparecía».
+`runtime_env.configure_browsers()` fija la carpeta estándar antes de cargar Playwright. Si
+falta el Chromium de Playwright, `BrowserFetcher` lanza Edge, Chrome, Chromium o Brave del
+sistema (`fetchers.find_system_browser`) con `executable_path`.
 
 **Chromium no se incluye** (≈ 150 MB por plataforma, y Playwright exige que coincida con su
 versión): se descarga una vez con `--install-browser` en `~/.cache/ms-playwright` o

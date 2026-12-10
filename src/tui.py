@@ -41,6 +41,7 @@ class ArchiverTUI(App):
         self.run_: CliRun | None = None
         self.last_output: Path | None = None
         self.smoke_marker: str | None = None
+        self.missing_browser = False
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -138,8 +139,14 @@ class ArchiverTUI(App):
             return
         log = self.query_one("#log", RichLog)
         log.clear()
+        self.missing_browser = False
         log.write(f"$ web-book-archiver {' '.join(args)}")
-        self.run_ = CliRun(args, lambda line: self.call_from_thread(log.write, line),
+        def on_line(line: str) -> None:
+            if "No se pudo iniciar Chromium" in line:
+                self.missing_browser = True
+            self.call_from_thread(log.write, line)
+
+        self.run_ = CliRun(args, on_line,
                            lambda code: self.call_from_thread(self._finished, code), stoppable=stoppable)
         self.query_one("#start", Button).disabled = True
         stop = self.query_one("#stop", Button)
@@ -158,6 +165,8 @@ class ArchiverTUI(App):
         msgs = {0: "Terminado. Ctrl+O abre la carpeta con los libros.",
                 2: "No se obtuvo contenido válido de esa web."}
         self._status(msgs.get(code, f"Terminó con errores (código {code}). Revisa el registro."))
+        if self.missing_browser:
+            self._status("Falta Chromium: pulsa «Instalar Chromium» y vuelve a archivar, o usa el motor estático.")
 
     # -------------------------------------------------------------- acciones
     def action_start(self) -> None:

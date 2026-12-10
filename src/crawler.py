@@ -397,13 +397,16 @@ class UniversalDomainCrawler:
         )
         try:
             browser.__enter__()
+            if browser.system_browser:
+                self.log(f"[i] Chromium de Playwright no instalado: se usa el navegador del sistema ({browser.system_browser}).")
             return browser
         except Exception as exc:
             first_line = str(exc).strip().splitlines()[0] if str(exc).strip() else repr(exc)
             if self.engine == "browser":
                 raise RuntimeError(
                     f"No se pudo iniciar Chromium: {first_line}\n"
-                    "    Ejecuta 'web-book-archiver --install-browser' o indica --browser-path."
+                    "    Ejecuta 'web-book-archiver --install-browser' (en la ventana: Herramientas › "
+                    "Instalar Chromium) o indica --browser-path."
                 ) from exc
             self.log(f"[!] No se pudo iniciar Chromium ({first_line}).")
             self.log("    Se usa el motor estático (sin JavaScript). Para webs SPA ejecuta "

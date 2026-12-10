@@ -22,6 +22,8 @@ class ArchiverWindow:
         self.events: "queue.Queue[tuple[str, object]]" = queue.Queue()
         self.last_output: Path | None = None
         self.on_finished = None  # prueba automática (WBA_UI_SMOKE)
+        self.missing_browser = False
+        self.retry_after_install = False
 
         root.title(f"{__app_name__} {__version__}")
         root.minsize(720, 560)
@@ -193,6 +195,7 @@ class ArchiverWindow:
     def _launch(self, args: list[str], status: str, stoppable: bool = True) -> None:
         if self.run and self.run.running:
             return
+        self.missing_browser = False
         self._clear_log()
         self._append(f"$ web-book-archiver {' '.join(args)}\n")
         self.run = CliRun(args, lambda line: self.events.put(("line", line)),
@@ -277,6 +280,8 @@ class ArchiverWindow:
             while True:
                 kind, value = self.events.get_nowait()
                 if kind == "line":
+                    if "No se pudo iniciar Chromium" in str(value):
+                        self.missing_browser = True
                     self._append(f"{value}\n")
                 else:
                     self._finished(int(value))  # type: ignore[arg-type]
@@ -293,6 +298,17 @@ class ArchiverWindow:
         msgs = {0: "Terminado. Pulsa «Abrir carpeta» para ver los libros.",
                 2: "No se obtuvo contenido válido de esa web."}
         self.v_status.set(msgs.get(code, f"Terminó con errores (código {code}). Revisa el registro."))
+        if self.retry_after_install:
+            self.retry_after_install = False
+            if code == 0:
+                self.root.after(300, self._start)
+            return
+        if self.missing_browser and not self.on_finished and messagebox.askyesno(
+                __app_name__, "El motor Chromium no está instalado y tampoco se encontró Edge ni Chrome.\n\n"
+                "¿Descargarlo ahora (unos 150 MB, solo una vez) y volver a archivar?\n"
+                "También puedes elegir el motor «static» (sin JavaScript)."):
+            self.retry_after_install = True
+            self._install_browser()
 
     def _on_close(self) -> None:
         if self.run and self.run.running:

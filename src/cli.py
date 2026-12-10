@@ -13,7 +13,7 @@ from . import __app_name__, __version__
 from .builders import build_epub, build_pdf
 from .graph import build_graph_files
 from .crawler import UniversalDomainCrawler
-from .runtime_env import configure_fonts, restore_child_library_path
+from .runtime_env import configure_browsers, configure_fonts, restore_child_library_path
 from .urls import ensure_scheme, slugify
 
 EXIT_OK = 0
@@ -142,6 +142,7 @@ def _configure_stdout() -> None:
 def main(argv: list[str] | None = None) -> int:
     _configure_stdout()
     configure_fonts()
+    configure_browsers()
     restore_child_library_path()
     parser = build_parser()
     args = parser.parse_args(argv)

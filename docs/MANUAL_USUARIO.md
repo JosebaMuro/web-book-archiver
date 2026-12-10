@@ -30,12 +30,12 @@ necesarias: **no hace falta instalar Python**.
 
 | Sistema | Paquete | Cómo instalar |
 |---|---|---|
-| Windows 10/11 (64 bits) | `web-book-archiver-1.7.1-win64.msi` | Doble clic y seguir el asistente. Crea en el menú Inicio y en el escritorio el acceso «Web Book Archiver», que abre la ventana. |
-| Windows (portable) | `web-book-archiver-1.7.1-win64.exe` | Un solo fichero, sin instalación: doble clic abre la ventana; desde una consola funciona como línea de comandos. |
-| Windows (portable, carpeta) | `web-book-archiver-1.7.1-win64-portable.zip` | Descomprimir y abrir `web-book-archiver-gui.exe` (ventana). `web-book-archiver.exe` es la versión de consola. Arranca más rápido que el `.exe` único. |
-| Debian / Ubuntu / Mint | `web-book-archiver_1.7.1_amd64.deb` | `sudo apt install ./web-book-archiver_1.7.1_amd64.deb`. Aparece en el menú de aplicaciones. |
-| Cualquier Linux (AppImage) | `web-book-archiver-1.7.1-x86_64.AppImage` | `chmod +x` y doble clic (abre la ventana). No instala nada. |
-| Cualquier Linux (instalador) | `web-book-archiver-1.7.1-linux-x86_64.run` | `sh web-book-archiver-1.7.1-linux-x86_64.run`. Añade los accesos al menú de aplicaciones. |
+| Windows 10/11 (64 bits) | `web-book-archiver-1.7.2-win64.msi` | Doble clic y seguir el asistente. Crea en el menú Inicio y en el escritorio el acceso «Web Book Archiver», que abre la ventana. |
+| Windows (portable) | `web-book-archiver-1.7.2-win64.exe` | Un solo fichero, sin instalación: doble clic abre la ventana; desde una consola funciona como línea de comandos. |
+| Windows (portable, carpeta) | `web-book-archiver-1.7.2-win64-portable.zip` | Descomprimir y abrir `web-book-archiver-gui.exe` (ventana). `web-book-archiver.exe` es la versión de consola. Arranca más rápido que el `.exe` único. |
+| Debian / Ubuntu / Mint | `web-book-archiver_1.7.2_amd64.deb` | `sudo apt install ./web-book-archiver_1.7.2_amd64.deb`. Aparece en el menú de aplicaciones. |
+| Cualquier Linux (AppImage) | `web-book-archiver-1.7.2-x86_64.AppImage` | `chmod +x` y doble clic (abre la ventana). No instala nada. |
+| Cualquier Linux (instalador) | `web-book-archiver-1.7.2-linux-x86_64.run` | `sh web-book-archiver-1.7.2-linux-x86_64.run`. Añade los accesos al menú de aplicaciones. |
 | Desde el código fuente | `web-book-archiver-src.zip` | Ver apartado 2.3. |
 
 Los paquetes Linux funcionan en distribuciones con glibc 2.35 o superior
@@ -45,14 +45,21 @@ Los paquetes Linux funcionan en distribuciones con glibc 2.35 o superior
 > («Más información» → «Ejecutar de todas formas»). El `.msi` también crea «Web Book
 > Archiver (terminal)» y «Web Book Archiver (consola)» en el menú Inicio.
 
-### 2.1 Primer uso: descargar el navegador (recomendado)
+### 2.1 El navegador para webs con JavaScript
 
 Para leer webs que se generan con JavaScript, la herramienta usa un Chromium sin ventana.
-Se descarga **una sola vez** (unos 150 MB):
+Desde la 1.7.2, si no lo has descargado, usa automáticamente el **Edge o Chrome que ya
+tengas instalado** (en Windows, Edge siempre está), o Chromium/Chrome en Linux. Si no hay
+ninguno, se descarga **una sola vez** (unos 150 MB) con *Herramientas › Instalar Chromium*
+en la ventana (la propia ventana lo ofrece si hace falta), el botón «Instalar Chromium» de
+la terminal o:
 
 ```bash
 web-book-archiver --install-browser
 ```
+
+Se guarda en `%LOCALAPPDATA%\ms-playwright` (Windows) o `~/.cache/ms-playwright` (Linux),
+así sirve para todas las versiones del programa, también para el `.exe` único.
 
 Si no lo instalas, la herramienta sigue funcionando con el **motor estático**, que es
 más rápido y ligero pero no ejecuta JavaScript (sirve para la mayoría de blogs,
@@ -74,7 +81,7 @@ Requiere **Python 3.10 o superior**.
 **Linux / macOS**
 
 ```bash
-unzip web-book-archiver-src.zip && cd web-book-archiver-1.7.1
+unzip web-book-archiver-src.zip && cd web-book-archiver-1.7.2
 ./scripts/install.sh
 source .venv/bin/activate
 python main.py https://ejemplo.com

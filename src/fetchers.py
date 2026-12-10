@@ -185,6 +185,7 @@ class BrowserFetcher:
         self._pw = None
         self._browser = None
         self._context = None
+        self.system_browser: str | None = None
 
     def __enter__(self) -> "BrowserFetcher":
         from playwright.sync_api import sync_playwright  # import diferido
@@ -194,7 +195,16 @@ class BrowserFetcher:
             launch_kwargs: dict = {"headless": True}
             if self.browser_path:
                 launch_kwargs["executable_path"] = self.browser_path
-            self._browser = self._pw.chromium.launch(**launch_kwargs)
+            try:
+                self._browser = self._pw.chromium.launch(**launch_kwargs)
+            except Exception as exc:
+                # Sin el Chromium de Playwright: se prueba Edge/Chrome/Chromium del sistema.
+                system = None if self.browser_path else find_system_browser()
+                if system is None or not _is_missing_browser(exc):
+                    raise
+                launch_kwargs["executable_path"] = system
+                self._browser = self._pw.chromium.launch(**launch_kwargs)
+                self.system_browser = system
             self._context = self._browser.new_context(
                 user_agent=self.user_agent,
                 viewport={"width": 1366, "height": 900},
@@ -329,6 +339,36 @@ def install_browser(log: Callable[[str], None] = print) -> bool:
         return False
     log("[OK] Chromium instalado.")
     return True
+
+
+def _is_missing_browser(exc: BaseException) -> bool:
+    text = str(exc)
+    return "Executable doesn't exist" in text or "playwright install" in text
+
+
+def system_browser_candidates() -> list[str]:
+    """Navegadores Chromium que suelen venir instalados (Edge siempre está en Windows)."""
+    if sys.platform.startswith("win"):
+        roots = [os.environ.get(v) for v in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA")]
+        rels = [r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe",
+                r"Chromium\Application\chrome.exe", r"BraveSoftware\Brave-Browser\Application\brave.exe"]
+        return [os.path.join(root, rel) for rel in rels for root in roots if root]
+    if sys.platform == "darwin":
+        return ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+    import shutil
+    names = ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
+             "microsoft-edge", "microsoft-edge-stable", "brave-browser")
+    found = [shutil.which(n) for n in names]
+    return [f for f in found if f] + ["/snap/bin/chromium"]
+
+
+def find_system_browser() -> str | None:
+    for cand in system_browser_candidates():
+        if cand and os.path.isfile(cand):
+            return cand
+    return None
 
 
 def default_browsers_path() -> str:
