@@ -100,6 +100,11 @@ def build_parser() -> argparse.ArgumentParser:
              "visor HTML, JSON, GraphML y .zip con los archivos multimedia), both (epub+pdf) "
              "o all (los tres). Por defecto: both",
     )
+    parser.add_argument("--order", "--orden", dest="order", choices=["index", "indice", "crawl", "rastreo"],
+                        default="index",
+                        help="index: primero se hace un índice de URLs (sitemap y enlaces), se ordena por "
+                             "ruta y se leen las páginas en ese orden (capítulos correlativos); crawl: "
+                             "en el orden en que se encuentran los enlaces (index)")
     parser.add_argument("--volume-mb", "--fasciculo-mb", dest="volume_mb", type=_non_negative_float, default=500,
                         help="Partir EPUB y PDF en fascículos de como mucho estos MB (aprox.), sin cortar "
                              "capítulos; 0 = un solo libro (500)")
@@ -209,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_media_mb=args.max_media_mb or None,
                 ignore_https_errors=args.insecure,
                 stop_file=args.stop_file,
+                order="crawl" if args.order in ("crawl", "rastreo") else "index",
             )
             pages = crawler.crawl()
         except (RuntimeError, ValueError) as exc:

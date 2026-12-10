@@ -178,6 +178,17 @@ extracción sin red.
   (`target-counter`) y pie «Página X de Y». `base_url` es la URI de la carpeta de salida con
   barra final, para resolver `media/…`.
 
+### 2.6.1 Índice de URLs (`url_index.py`, 1.7.2)
+
+Con `order="index"` (por defecto) `crawl()` hace primero `_build_index()`: sitemaps
+(`Sitemap:` de robots.txt, `/sitemap.xml`, `/sitemap_index.xml`, índices y `.xml.gz`) y un
+recorrido en anchura con `StaticFetcher` que solo lee enlaces `<a href>` (tope: 5 × páginas,
+mínimo 200; 100 000 sin límite), respetando alcance, robots y profundidad. `index_key` ordena
+por host, segmentos de ruta con orden natural (`index.html` = su carpeta) y query; la URL
+inicial va primero. La cola se reordena cada vez que se añaden enlaces y las páginas se
+devuelven ordenadas por esa clave. `indice_urls.txt` y `index_built` (en el estado) permiten
+reanudar sin repetir la fase 1.
+
 ### 2.7.0 Fascículos (`volumes.py`, `Volumes.kt`, 1.7.2)
 
 `split_volumes` agrupa las páginas en orden, sin partir ninguna, hasta un tamaño estimado

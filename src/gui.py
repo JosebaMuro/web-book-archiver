@@ -50,6 +50,7 @@ class ArchiverWindow:
         self.v_restart = tk.BooleanVar(value=False)
         self.v_insecure = tk.BooleanVar(value=False)
         self.v_volume = tk.DoubleVar(value=500)
+        self.v_index = tk.BooleanVar(value=True)
         self.v_status = tk.StringVar(value="Escribe la dirección de una web y pulsa «Archivar».")
 
         self._build_menu()
@@ -124,6 +125,8 @@ class ArchiverWindow:
             row=1, column=3, sticky="w", padx=PAD, pady=(PAD, 0))
         ttk.Checkbutton(opts, text="Incluir subdominios", variable=self.v_sub).grid(
             row=2, column=1, columnspan=2, sticky="w", padx=PAD, pady=(PAD, 0))
+        ttk.Checkbutton(opts, text="Índice primero (URLs ordenadas, capítulos correlativos)",
+                        variable=self.v_index).grid(row=2, column=3, columnspan=2, sticky="w", padx=PAD, pady=(PAD, 0))
 
         outs = ttk.LabelFrame(frm, text="Resultado y motor", padding=PAD)
         outs.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(PAD, 0))
@@ -197,7 +200,7 @@ class ArchiverWindow:
                        prefix=self.v_prefix.get(), delay=max(0.0, delay), engine=self.v_engine.get(),
                        formats=formats, subdomains=self.v_sub.get(), no_av=self.v_noav.get(),
                        restart=self.v_restart.get(), insecure=self.v_insecure.get(),
-                       volume_mb=max(0.0, volume))
+                       volume_mb=max(0.0, volume), index_order=self.v_index.get())
 
     def _launch(self, args: list[str], status: str, stoppable: bool = True) -> None:
         if self.run and self.run.running:

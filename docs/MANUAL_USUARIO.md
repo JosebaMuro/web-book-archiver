@@ -138,6 +138,19 @@ mismo y guardan los mismos ficheros:
 Menús: *Archivo › Regenerar libros de la carpeta…* (como `--rebuild`), *Herramientas ›
 Instalar Chromium* (como `--install-browser`) y *Ayuda › Manual de usuario (PDF)*.
 
+### 3.1.0 Índice primero (capítulos en orden)
+
+Con «Índice primero» (activado por defecto; `--order index`) el trabajo va en dos fases:
+
+1. **Índice**: se recogen las direcciones del sitio (sitemap y enlaces de cada página, sin
+   descargar imágenes) y se ordenan por su ruta, con los números en orden natural
+   (`cap-2` antes que `cap-10`). Se guarda en `indice_urls.txt`.
+2. **Lectura**: las páginas se leen y archivan en ese orden; lo que aparezca después
+   (por ejemplo, enlaces que solo crea JavaScript) se coloca en su sitio del índice.
+
+Así los capítulos del EPUB y del PDF salen correlativos. Con `--order crawl` se usa el
+orden antiguo (según se van encontrando los enlaces).
+
 ### 3.1.1 Fascículos (archivos grandes)
 
 Si el archivo es muy grande, EPUB y PDF se reparten en **fascículos** de como mucho 500 MB

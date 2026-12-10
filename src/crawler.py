@@ -29,6 +29,7 @@ from .fetchers import (
     StaticFetcher,
     playwright_available,
 )
+from .url_index import html_links, index_key, sitemap_urls, sort_urls, write_index
 from .urls import (
     has_skipped_extension,
     normalize_prefix,
@@ -140,6 +141,7 @@ class UniversalDomainCrawler:
         max_media_mb: float | None = 200,
         ignore_https_errors: bool = False,
         stop_file: str | os.PathLike | None = None,
+        order: str = "index",
     ):
         if engine not in ("auto", "browser", "firefox", "static"):
             raise ValueError(f"motor desconocido: {engine}")
@@ -177,6 +179,11 @@ class UniversalDomainCrawler:
         self.max_media_bytes = int(max_media_mb * 1024 * 1024) if max_media_mb else None
         self.ignore_https_errors = ignore_https_errors
         self.stop_file = Path(stop_file) if stop_file else None
+        if order not in ("index", "crawl"):
+            raise ValueError(f"orden desconocido: {order}")
+        self.order = order
+        self.index_built = False
+        self.index_file = self.output_dir / "indice_urls.txt"
 
         self.ad_cleaner = AdCleaner()
         self.visited: set[str] = set()
@@ -289,6 +296,7 @@ class UniversalDomainCrawler:
             "start_url": self.start_url,
             "visited": sorted(self.visited),
             "queue": [[u, d] for u, d in self.queue],
+            "index_built": self.index_built,
             "downloaded_media": self.downloaded_media,
             "content_hashes": sorted(self.content_hashes),
             "pages": self.pages,
@@ -316,6 +324,7 @@ class UniversalDomainCrawler:
             if not self.content_hashes:
                 self.content_hashes = {self._content_hash(p["blocks"]) for p in self.pages}
             self.queue = deque((u, int(d)) for u, d in data.get("queue", []))
+            self.index_built = bool(data.get("index_built", False))
             if "queue" not in data:
                 # Estado de la versión 1 (sin cola guardada): se reconstruye la
                 # frontera volviendo a visitar las páginas ya almacenadas.
@@ -443,6 +452,74 @@ class UniversalDomainCrawler:
     # ------------------------------------------------------------------ #
     # Bucle principal
     # ------------------------------------------------------------------ #
+    # ------------------------------------------------------------------ #
+    # Fase 1: índice de URLs
+    # ------------------------------------------------------------------ #
+    def _stop_requested(self) -> bool:
+        return self.stop_file is not None and self.stop_file.exists()
+
+    def _build_index(self) -> None:
+        """Descubre las URLs del sitio (sitemaps y enlaces de las páginas, sin
+        JavaScript ni multimedia), las ordena como un índice y deja la cola en ese
+        orden. Lo que solo aparezca con JavaScript se añade en la fase 2, en su sitio."""
+        static = StaticFetcher(self.timeout_ms, ignore_https_errors=self.ignore_https_errors)
+        start = self.start_url
+        p = urlparse(start)
+        self.log("[i] Fase 1/2: índice de URLs (sitemap y enlaces de las páginas)…")
+        cap = 100_000 if self.unlimited_pages else max(self.max_pages * 5, 200)
+
+        def get_bytes(u: str) -> bytes | None:
+            try:
+                return static.fetch_bytes(u, 20 * 1024 * 1024).body
+            except FetchError:
+                return None
+
+        robots = static.fetch_text(urlunparse((p.scheme, p.netloc, "/robots.txt", "", "", "")))
+        found: dict[str, int] = {start: 0}
+        from_sitemap = 0
+        for u in sitemap_urls(get_bytes, start, robots, cap):
+            if u not in found and self._is_allowed_url(u):
+                found[u] = 1
+                from_sitemap += 1
+        if from_sitemap:
+            self.log(f"[i] Sitemap: {from_sitemap} URLs dentro del alcance.")
+
+        frontier: deque[tuple[str, int]] = deque([(start, 0)])
+        explored: set[str] = set()
+        while frontier and len(found) < cap:
+            if self._stop_requested():
+                self.log("[!] Índice detenido: se lee lo encontrado hasta ahora.")
+                break
+            url, d = frontier.popleft()
+            if url in explored or d >= self.max_depth:
+                continue
+            explored.add(url)
+            if not self._robots_allows(static, url):
+                continue
+            res = static.render(url)
+            if res.html is None:
+                continue
+            html = res.html if isinstance(res.html, str) else res.html.decode("utf-8", "replace")
+            for link in html_links(html, res.final_url or url):
+                if link not in found and self._is_allowed_url(link):
+                    found[link] = d + 1
+                    frontier.append((link, d + 1))
+            if len(explored) % 25 == 0:
+                self.log(f"[índice] {len(explored)} páginas exploradas, {len(found)} URLs encontradas…")
+            if frontier and self.delay:
+                time.sleep(min(self.delay, 0.5))
+
+        ordered = sort_urls(found, start)
+        self.queue = deque((u, found[u]) for u in ordered if u not in self.visited)
+        self.index_built = True
+        write_index(self.index_file, ordered, self.visited)
+        self.log(f"[i] Índice listo: {len(ordered)} URLs ordenadas ({self.index_file.name}).")
+        self.log("[i] Fase 2/2: lectura de las páginas en el orden del índice.")
+        self._save_state()
+
+    def _index_order(self, url: str) -> tuple:
+        return index_key(url, self.start_url)
+
     def crawl(self) -> list[dict]:
         if not self.queue and (self.start_url not in self.visited or not self.pages):
             # Primera ejecución, o una anterior que falló en la propia URL inicial.
@@ -450,7 +527,10 @@ class UniversalDomainCrawler:
             self.queue.append((self.start_url, 0))
         if not self.queue and self.pages and len(self.pages) < self.max_pages:
             self.log("[i] No quedan páginas pendientes en la cola del estado previo.")
+        if self.order == "index" and not self.index_built:
+            self._build_index()
         queued_urls: set[str] = {u for u, _ in self.queue}
+        queue_dirty = self.order == "index"
 
         fetcher = self._open_fetcher()
         self.engine_used = fetcher.name
@@ -465,6 +545,10 @@ class UniversalDomainCrawler:
                     self.interrupted = True
                     self.log("[!] Detenido por el usuario. Se guarda el progreso.")
                     break
+                if queue_dirty:
+                    # Lo descubierto al leer se coloca en su sitio del índice.
+                    self.queue = deque(sorted(self.queue, key=lambda x: self._index_order(x[0])))
+                    queue_dirty = False
                 current_url, depth = self.queue.popleft()
                 if current_url in self.visited:
                     continue
@@ -499,7 +583,8 @@ class UniversalDomainCrawler:
 
                 extracted = extract_content(
                     result.html,
-                    page_url,
+                    # Sin normalizar: «/docs/» y «/docs» resuelven distinto los enlaces relativos.
+                    result.final_url or current_url,
                     download=lambda u, t: self._download_media(fetcher, u, t),
                     is_allowed_link=self._is_allowed_url,
                     sniffed_media=result.sniffed_media,
@@ -528,6 +613,7 @@ class UniversalDomainCrawler:
                         if link not in self.visited and link not in queued_urls:
                             queued_urls.add(link)
                             self.queue.append((link, depth + 1))
+                            queue_dirty = self.order == "index"
 
                 in_progress = None
                 self._save_state_throttled()
@@ -548,4 +634,13 @@ class UniversalDomainCrawler:
             finally:
                 fetcher.__exit__(None, None, None)
 
+        if self.order == "index":
+            # Capítulos en el orden del índice (aunque alguna página se encontrase tarde).
+            ordered = sort_urls([pg["url"] for pg in self.pages] + [u for u, _ in self.queue], self.start_url)
+            try:
+                write_index(self.index_file, ordered, {pg["url"] for pg in self.pages})
+            except OSError:
+                pass
+            # La página inicial (profundidad 0, aunque redirija) abre siempre el libro.
+            return sorted(self.pages, key=lambda pg: (pg.get("depth", 1) != 0, self._index_order(pg["url"])))
         return self.pages

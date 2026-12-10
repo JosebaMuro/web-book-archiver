@@ -79,6 +79,7 @@ class ArchiverTUI(App):
                 yield Checkbox("Sin audio/vídeo", id="noav")
                 yield Checkbox("Empezar de cero", id="restart")
                 yield Checkbox("HTTPS no válido", id="insecure")
+                yield Checkbox("Índice primero", True, id="index")
         with Horizontal(id="buttons"):
             yield Button("Archivar", variant="primary", id="start")
             yield Button("Detener", variant="error", id="stop", disabled=True)
@@ -136,7 +137,7 @@ class ArchiverTUI(App):
                        engine=engine if isinstance(engine, str) else "auto", formats=formats,
                        subdomains=self._chk("sub"), no_av=self._chk("noav"),
                        restart=self._chk("restart"), insecure=self._chk("insecure"),
-                       volume_mb=max(0.0, volume))
+                       volume_mb=max(0.0, volume), index_order=self._chk("index"))
 
     def _launch(self, args: list[str], status: str, stoppable: bool = True) -> None:
         if self.run_ and self.run_.running:
