@@ -29,8 +29,21 @@ object PdfExporter {
         require(pages.isNotEmpty()) { "No hay páginas que encuadernar." }
 
         // El HTML se escribe junto a media/ para que las imágenes relativas se resuelvan.
+        // Se escribe capítulo a capítulo (sin montar el libro en memoria) y las imágenes
+        // grandes se cambian por copias reducidas: el motor de impresión las decodifica
+        // todas y con fotos de muchos megapíxeles se quedaba sin memoria.
         val htmlFile = File(outputDir, ".libro_pdf.html")
-        htmlFile.writeText(Books.buildPdfHtml(pages, title), Charsets.UTF_8)
+        val smallDir = File(outputDir, ".pdf_media").apply { deleteRecursively(); mkdirs() }
+        val mediaDir = File(outputDir, "media")
+        val reduced = HashMap<String, String>()
+        val imageSrc = { name: String ->
+            reduced.getOrPut(name) {
+                val src = File(mediaDir, name)
+                val small = if (src.isFile) MemoryGuard.downscale(src, 1600, File(smallDir, name)) else null
+                if (small != null) ".pdf_media/${small.name}" else "media/$name"
+            }
+        }
+        htmlFile.bufferedWriter(Charsets.UTF_8).use { Books.writePdfHtml(pages, title, it, imageSrc) }
         val tmpPdf = File(pdfFile.path + ".tmp")
 
         val latch = CountDownLatch(1)
@@ -48,6 +61,17 @@ object PdfExporter {
                 wv.webViewClient = object : WebViewClient() {
                     private var printed = false
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+                    // Si el motor de Chromium se queda sin memoria, se informa del error
+                    // en vez de dejar que Android cierre la app entera.
+                    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                        error = "el motor de impresión se quedó sin memoria con este fascículo " +
+                            "(prueba con fascículos más pequeños)"
+                        try { view.destroy() } catch (_: Exception) {}
+                        if (webView === view) webView = null
+                        latch.countDown()
+                        return true
+                    }
                     override fun onPageFinished(view: WebView, url: String?) {
                         if (printed || url == null || !url.startsWith("file:")) return
                         printed = true
@@ -77,6 +101,7 @@ object PdfExporter {
         val done = latch.await(timeoutMs, TimeUnit.MILLISECONDS)
         main.post { webView?.destroy() }
         htmlFile.delete()
+        smallDir.deleteRecursively()
         if (!done) error = "tiempo de espera agotado al generar el PDF"
         error?.let {
             tmpPdf.delete()

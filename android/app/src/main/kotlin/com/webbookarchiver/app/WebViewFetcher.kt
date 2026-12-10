@@ -58,6 +58,8 @@ class WebViewFetcher(
     @Volatile private var mainError: String? = null
     @Volatile private var nonHtmlType: String? = null
     @Volatile private var retryAfter: Int? = null
+    /** El proceso de Chromium de la página se cerró (casi siempre por falta de memoria). */
+    @Volatile private var rendererGone = false
     private val lastRequestAt = AtomicLong(0)
     private val sniffed = Collections.synchronizedList(mutableListOf<String>())
 
@@ -143,6 +145,21 @@ class WebViewFetcher(
             pageFinished = true
         }
 
+        /**
+         * Una página enorme puede agotar la memoria del proceso de Chromium. Sin esto
+         * Android cierra la app entera; así solo se pierde esa página, se descarta el
+         * WebView y la siguiente se carga en uno nuevo.
+         */
+        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+            rendererGone = true
+            mainError = if (detail.didCrash()) "el navegador falló con esta página"
+            else "el navegador se quedó sin memoria con esta página (se omite)"
+            pageFinished = true
+            if (webView === view) webView = null
+            try { view.destroy() } catch (_: Exception) {}
+            return true
+        }
+
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
             if (request.isForMainFrame) {
                 mainStatus = errorResponse.statusCode
@@ -212,6 +229,7 @@ class WebViewFetcher(
         mainError = null
         nonHtmlType = null
         retryAfter = null
+        rendererGone = false
         sniffed.clear()
         lastRequestAt.set(SystemClock.uptimeMillis())
         onMain {
@@ -273,7 +291,8 @@ class WebViewFetcher(
 
         // 6) Shadow DOM, iframes del mismo origen e imágenes perezosas; después, el HTML.
         val html = decodeJsString(evaluate(PageScripts.SERIALIZE, 20000))
-        val finalUrl = onMain { wv.url } ?: url
+        if (rendererGone) return RenderResult(null, url, error = mainError ?: "el navegador se cerró")
+        val finalUrl = onMain { if (rendererGone) null else wv.url } ?: url
         if (html.isNullOrEmpty()) return RenderResult(null, finalUrl, status = mainStatus, error = "no se pudo leer el HTML")
         return RenderResult("<!DOCTYPE html>$html", finalUrl, sniffedMedia = sniffed.toList(), status = mainStatus ?: 200)
     }
@@ -281,6 +300,11 @@ class WebViewFetcher(
     override fun fetchBytes(url: String, maxBytes: Long?): BytesResult {
         ensureWebView() // fija el agente de usuario antes de crear el cliente HTTP
         return http.fetchBytes(url, maxBytes)
+    }
+
+    override fun fetchToFile(url: String, dest: java.io.File, maxBytes: Long?): String {
+        ensureWebView()
+        return http.fetchToFile(url, dest, maxBytes)
     }
 
     override fun fetchText(url: String): String? {

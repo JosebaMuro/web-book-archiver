@@ -134,7 +134,7 @@ extracción sin red.
 - Deduplicación por URL normalizada y por **hash del contenido** (páginas idénticas con
   distinta URL).
 - `robots.txt` por origen, con caché; se omite con `--ignore-robots`.
-- `crawl_state.json` (versión 2):
+- `crawl_state.json` (versión 2; en Android, versión 3 con las páginas en `pages.jsonl`, ver 7.4.1):
 
 ```json
 {
@@ -446,6 +446,37 @@ técnica habitual de las bibliotecas HTML→PDF) llama a `onLayout`/`onWrite` de
 adaptador de impresión del WebView con A4 a 600 ppp. El HTML se escribe junto a `media/`
 y se carga como `file://` con la red bloqueada. Chromium respeta los `break-*` del CSS;
 no admite los contadores de página de WeasyPrint, por eso no hay «Página X de Y».
+
+### 7.4.1 Memoria y archivos grandes (1.7.4)
+
+Antes todo el libro vivía en memoria y la app se cerraba (OutOfMemoryError o cierre del
+proceso de Chromium) con webs grandes. Desde la 1.7.4:
+
+- **Presupuesto** (`MemoryBudget`, `MemoryGuard.configure`): al empezar cada archivado
+  se mide la RAM libre del sistema (`ActivityManager.MemoryInfo.availMem`) y el montón de
+  Java libre. Presupuesto = mín(1 GB, ⅓ del montón libre, ¼ de la RAM libre; ⅛ en móviles
+  con poca RAM), mínimo 16 MB. El registro lo muestra.
+- **Páginas en disco** (`PageStore`, `pages.jsonl`): cada página se escribe en cuanto se
+  extrae (una línea JSON); en memoria solo hay los desplazamientos y una caché LRU dentro
+  del presupuesto, que se vacía con `onTrimMemory`. Es una `List<Page>`: los fascículos son
+  `subList()` y se leen del disco al encuadernar.
+- `crawl_state.json` **versión 3**: sin páginas dentro (`pages_file`, `pages_count`), se
+  escribe por partes y se lee con `JsonStream` (lector por partes). Los estados v1/v2 se
+  migran a `pages.jsonl` al reanudar. Al reanudar se descartan las páginas posteriores al
+  último guardado.
+- **Medios** directos a disco (`Fetcher.fetchToFile`): un vídeo de 200 MB ya no pasa por
+  memoria; el tipo se detecta con los primeros bytes.
+- **EPUB** (capítulos e imágenes a trozos), **HTML del PDF** (`writePdfHtml`) y **.zip del
+  grafo** se escriben por partes.
+- **PDF**: fascículos de como mucho 150 MB y 300 capítulos en el móvil; las imágenes de más
+  de 1600 px o 1,5 MB se sustituyen por copias reducidas (`.pdf_media/`, decodificadas con
+  `inSampleSize`).
+- **Visión**: las imágenes se reducen a 1024 px antes de pasarlas a LiteRT-LM.
+- **WebView**: `onRenderProcessGone` en el motor navegador, el PDF, el grafo y el
+  navegador de inicio de sesión: si Chromium se queda sin memoria se pierde esa página o
+  pantalla, no la app.
+- **Lectura con IA**: el índice de búsqueda solo incluye los capítulos que caben en el
+  presupuesto.
 
 ### 7.5 Compilar
 

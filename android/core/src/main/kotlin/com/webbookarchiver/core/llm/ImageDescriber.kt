@@ -42,22 +42,34 @@ class ImageDescriber(
      * [onProgress] recibe (hechas, total).
      */
     fun describeAll(pages: List<Page>, onProgress: (Int, Int) -> Unit = { _, _ -> }, cancelled: () -> Boolean = { false }): List<Page> {
-        val pending = pages.flatMap { p ->
-            p.blocks.filter { b -> needsAlt(b.type, b.alt, b.path) }.map { it.path!! }
-        }.distinct().take(maxImages)
-        if (pending.isEmpty()) return pages
-        val done = HashMap<String, String>()
-        for ((i, path) in pending.withIndex()) {
-            if (cancelled()) break
-            val page = pages.first { p -> p.blocks.any { it.path == path } }
-            runCatching { describe(File(siteDir, path), page.title) }.getOrNull()?.let { done[path] = it }
-            onProgress(i + 1, pending.size)
-        }
-        return pages.map { p ->
-            if (p.blocks.none { it.path in done }) p
-            else p.copy(blocks = p.blocks.map { b -> if (b.type == "image" && b.alt.isNullOrBlank() && b.path in done) b.copy(alt = done[b.path]) else b })
-        }
+        val done = describePending(pages, onProgress, cancelled)
+        if (done.isEmpty()) return pages
+        return pages.map { apply(it, done) }
     }
+
+    /**
+     * Describe las imágenes sin texto alternativo (como mucho [maxImages]) y
+     * devuelve ruta -> descripción. Recorre las páginas una sola vez, de una en una.
+     */
+    fun describePending(pages: List<Page>, onProgress: (Int, Int) -> Unit = { _, _ -> }, cancelled: () -> Boolean = { false }): Map<String, String> {
+        val pending = LinkedHashMap<String, String>() // ruta -> título de su página
+        for (p in pages) {
+            for (b in p.blocks) if (needsAlt(b.type, b.alt, b.path) && b.path!! !in pending) pending[b.path] = p.title
+            if (pending.size >= maxImages) break
+        }
+        val done = HashMap<String, String>()
+        for ((i, entry) in pending.entries.take(maxImages).withIndex()) {
+            if (cancelled()) break
+            runCatching { describe(File(siteDir, entry.key), entry.value) }.getOrNull()?.let { done[entry.key] = it }
+            onProgress(i + 1, minOf(pending.size, maxImages))
+        }
+        return done
+    }
+
+    /** La página con las descripciones de [done] puestas como texto alternativo. */
+    fun apply(p: Page, done: Map<String, String>): Page =
+        if (p.blocks.none { it.path in done }) p
+        else p.copy(blocks = p.blocks.map { b -> if (b.type == "image" && b.alt.isNullOrBlank() && b.path in done) b.copy(alt = done[b.path]) else b })
 
     private fun needsAlt(type: String, alt: String?, path: String?): Boolean {
         if (type != "image" || !alt.isNullOrBlank() || path == null) return false

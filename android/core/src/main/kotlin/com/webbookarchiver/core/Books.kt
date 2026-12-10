@@ -64,7 +64,14 @@ object Books {
      * HTML (compatible con XHTML) de una página archivada. Si se indica
      * [availableImages], solo se pintan las imágenes cuyo nombre esté en el conjunto.
      */
-    fun renderPageHtml(page: Page, mediaPrefix: String = "media/", availableImages: Set<String>? = null): String {
+    fun renderPageHtml(
+        page: Page,
+        mediaPrefix: String = "media/",
+        availableImages: Set<String>? = null,
+        /** Ruta que se pone en src= para cada imagen (p. ej. una copia reducida para el PDF). */
+        imageSrc: ((String) -> String)? = null,
+    ): String {
+        fun src(name: String) = imageSrc?.invoke(name) ?: (mediaPrefix + name)
         val parts = mutableListOf(
             "<h1>${escape(TextClean.clean(page.title).ifEmpty { page.url })}</h1>",
             "<p class=\"source-url\">Fuente: <a href=\"${escape(page.url)}\">${escape(page.url)}</a></p>",
@@ -86,7 +93,7 @@ object Books {
                 if (availableImages != null && name !in availableImages) continue
                 val alt = b.alt ?: ""
                 val caption = if (alt.isNotEmpty()) "<figcaption>${escape(alt)}</figcaption>" else ""
-                gallery.append("<figure class=\"thumb\"><img src=\"${escape(mediaPrefix + name)}\" alt=\"${escape(alt)}\"/>$caption</figure>")
+                gallery.append("<figure class=\"thumb\"><img src=\"${escape(src(name))}\" alt=\"${escape(alt)}\"/>$caption</figure>")
                 continue
             }
             flushGallery()
@@ -115,7 +122,7 @@ object Books {
                     if (availableImages != null && name !in availableImages) continue
                     val alt = b.alt ?: ""
                     val caption = if (alt.isNotEmpty()) "<figcaption>${escape(alt)}</figcaption>" else ""
-                    parts += "<figure><img src=\"${escape(mediaPrefix + name)}\" alt=\"${escape(alt)}\"/>$caption</figure>"
+                    parts += "<figure><img src=\"${escape(src(name))}\" alt=\"${escape(alt)}\"/>$caption</figure>"
                 }
                 "audio", "video" -> {
                     val label = if (b.type == "audio") "Audio" else "Vídeo"
@@ -182,22 +189,47 @@ object Books {
 
         val addedImages = linkedMapOf<String, File>() // nombre -> fichero
         val chapters = mutableListOf<Pair<String, String>>() // (fichero, título)
-        val chapterContents = mutableListOf<String>()
+        val firstUrl = pages[0].url
 
-        pages.forEachIndexed { i, page ->
-            val idx = i + 1
-            val chapTitle = TextClean.clean(page.title).ifEmpty { page.url }.ifEmpty { "Capítulo $idx" }.take(90)
-            for (b in page.blocks) {
-                if (b.type != "image" || b.path == null) continue
-                val img = resolveMedia(b.path, mediaDir) ?: continue
-                if (img.name in addedImages) continue
-                if (EPUB_IMAGE_TYPES[Urls.extension(img.name.lowercase())] == null) continue // p. ej. AVIF
-                addedImages[img.name] = img
+        epubFile.parentFile?.mkdirs()
+        val tmp = File(epubFile.path + ".tmp")
+        // Se escribe por partes: cada capítulo va al .zip en cuanto se genera y las
+        // imágenes se copian del disco a trozos. En memoria solo queda el índice.
+        ZipOutputStream(FileOutputStream(tmp).buffered(256 * 1024)).use { zip ->
+            // "mimetype" debe ir el primero y sin comprimir.
+            val mimeBytes = "application/epub+zip".toByteArray(Charsets.US_ASCII)
+            val mimeEntry = ZipEntry("mimetype").apply {
+                method = ZipEntry.STORED
+                size = mimeBytes.size.toLong()
+                compressedSize = mimeBytes.size.toLong()
+                crc = CRC32().apply { update(mimeBytes) }.value
             }
-            val body = renderPageHtml(page, mediaPrefix = "images/", availableImages = addedImages.keys)
-            chapters += String.format(Locale.ROOT, "chap_%03d.xhtml", idx) to chapTitle
-            chapterContents += xhtmlDoc(chapTitle, body)
-        }
+            zip.putNextEntry(mimeEntry); zip.write(mimeBytes); zip.closeEntry()
+
+            fun addText(name: String, text: String) {
+                zip.putNextEntry(ZipEntry(name)); zip.write(text.toByteArray(Charsets.UTF_8)); zip.closeEntry()
+            }
+
+            pages.forEachIndexed { i, page ->
+                val idx = i + 1
+                val chapTitle = TextClean.clean(page.title).ifEmpty { page.url }.ifEmpty { "Capítulo $idx" }.take(90)
+                for (b in page.blocks) {
+                    if (b.type != "image" || b.path == null) continue
+                    val img = resolveMedia(b.path, mediaDir) ?: continue
+                    if (img.name in addedImages) continue
+                    if (EPUB_IMAGE_TYPES[Urls.extension(img.name.lowercase())] == null) continue // p. ej. AVIF
+                    addedImages[img.name] = img
+                }
+                val body = renderPageHtml(page, mediaPrefix = "images/", availableImages = addedImages.keys)
+                val file = String.format(Locale.ROOT, "chap_%03d.xhtml", idx)
+                chapters += file to chapTitle
+                addText("EPUB/$file", xhtmlDoc(chapTitle, body))
+            }
+            addedImages.forEach { (name, f) ->
+                zip.putNextEntry(ZipEntry("EPUB/images/$name"))
+                f.inputStream().use { it.copyTo(zip, 256 * 1024) }
+                zip.closeEntry()
+            }
 
         val manifest = StringBuilder()
         manifest.append("<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n")
@@ -221,7 +253,7 @@ object Books {
 <dc:language>es</dc:language>
 <dc:creator id="creator">${escape(author)}</dc:creator>
 <dc:date>$date</dc:date>
-<dc:source>${escape(pages[0].url)}</dc:source>
+<dc:source>${escape(firstUrl)}</dc:source>
 <meta property="dcterms:modified">$modified</meta>
 </metadata>
 <manifest>
@@ -255,31 +287,11 @@ $navPoints
 <rootfiles><rootfile full-path="EPUB/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>
 """
-        epubFile.parentFile?.mkdirs()
-        val tmp = File(epubFile.path + ".tmp")
-        ZipOutputStream(FileOutputStream(tmp)).use { zip ->
-            // "mimetype" debe ir el primero y sin comprimir.
-            val mimeBytes = "application/epub+zip".toByteArray(Charsets.US_ASCII)
-            val mimeEntry = ZipEntry("mimetype").apply {
-                method = ZipEntry.STORED
-                size = mimeBytes.size.toLong()
-                compressedSize = mimeBytes.size.toLong()
-                crc = CRC32().apply { update(mimeBytes) }.value
-            }
-            zip.putNextEntry(mimeEntry); zip.write(mimeBytes); zip.closeEntry()
-
-            fun add(name: String, data: ByteArray) {
-                zip.putNextEntry(ZipEntry(name)); zip.write(data); zip.closeEntry()
-            }
-            fun addText(name: String, text: String) = add(name, text.toByteArray(Charsets.UTF_8))
-
             addText("META-INF/container.xml", container)
             addText("EPUB/content.opf", opf)
             addText("EPUB/nav.xhtml", nav)
             addText("EPUB/toc.ncx", ncx)
             addText("EPUB/style/main.css", EPUB_CSS)
-            chapters.forEachIndexed { i, (file, _) -> addText("EPUB/$file", chapterContents[i]) }
-            addedImages.forEach { (name, f) -> add("EPUB/images/$name", f.readBytes()) }
         }
         if (epubFile.exists()) epubFile.delete()
         if (!tmp.renameTo(epubFile)) throw java.io.IOException("No se pudo escribir ${epubFile.path}")
@@ -327,12 +339,15 @@ $navPoints
 """
 
     /** HTML completo del PDF (portada, índice con enlaces y capítulos). */
-    fun buildPdfHtml(pages: List<Page>, title: String): String {
-        val toc = pages.mapIndexed { i, p -> "<li><a href=\"#sec-${i + 1}\">${escape(TextClean.clean(p.title).ifEmpty { p.url })}</a></li>" }.joinToString("")
-        val sections = pages.mapIndexed { i, p ->
-            "<section id=\"sec-${i + 1}\" class=\"chapter\">${renderPageHtml(p, mediaPrefix = "media/")}</section>"
-        }.joinToString("")
-        return """<!DOCTYPE html>
+    fun buildPdfHtml(pages: List<Page>, title: String): String =
+        java.io.StringWriter().also { writePdfHtml(pages, title, it) }.toString()
+
+    /**
+     * Escribe el HTML del PDF por partes en [out] (capítulo a capítulo, sin montar
+     * el libro entero en memoria). [imageSrc] permite apuntar a copias reducidas.
+     */
+    fun writePdfHtml(pages: List<Page>, title: String, out: java.io.Writer, imageSrc: ((String) -> String)? = null) {
+        out.write("""<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -347,10 +362,14 @@ $navPoints
   </div>
   <div class="toc-box">
     <h2>Índice de contenidos</h2>
-    <ol>$toc</ol>
-  </div>
-  $sections
-</body>
-</html>"""
+    <ol>""")
+        pages.forEachIndexed { i, p -> out.write("<li><a href=\"#sec-${i + 1}\">${escape(TextClean.clean(p.title).ifEmpty { p.url })}</a></li>") }
+        out.write("</ol>\n  </div>\n  ")
+        pages.forEachIndexed { i, p ->
+            out.write("<section id=\"sec-${i + 1}\" class=\"chapter\">")
+            out.write(renderPageHtml(p, mediaPrefix = "media/", imageSrc = imageSrc))
+            out.write("</section>")
+        }
+        out.write("\n</body>\n</html>")
     }
 }

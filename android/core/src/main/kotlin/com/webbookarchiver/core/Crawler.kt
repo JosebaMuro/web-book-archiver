@@ -52,7 +52,7 @@ class Crawler(
     private val onProgress: (CrawlProgress) -> Unit = {},
 ) {
     companion object {
-        const val STATE_VERSION = 2
+        const val STATE_VERSION = 3
         const val STATE_FILE = "crawl_state.json"
         const val PENDING_FILE = "pending_urls.txt"
         /** URLs pendientes que se pasan a la interfaz en cada aviso de progreso. */
@@ -80,7 +80,8 @@ class Crawler(
     private val visited = mutableSetOf<String>()
     private val downloadedMedia = mutableMapOf<String, String>()
     private val failedMedia = mutableSetOf<String>()
-    val pages = mutableListOf<Page>()
+    /** Páginas guardadas en disco (pages.jsonl); en memoria solo una caché limitada. */
+    val pages = PageStore(File(outputDir, PageStore.FILE))
     private val contentHashes = mutableSetOf<String>()
     private val queue = ArrayDeque<Pair<String, Int>>()
     private val robots = mutableMapOf<String, RobotsTxt?>()
@@ -100,7 +101,7 @@ class Crawler(
         baseNetloc = p.netloc.lowercase()
         rootDomain = Urls.rootDomain(baseHost)
         mediaDir.mkdirs()
-        if (options.resume && stateFile.exists()) loadState()
+        if (options.resume && stateFile.exists()) loadState() else pages.clear()
     }
 
     /** Pide parar: se termina la página en curso y se guarda el estado. */
@@ -144,17 +145,23 @@ class Crawler(
     // ------------------------------------------------------------- persistencia
     private fun saveState() {
         lastSave = System.currentTimeMillis()
-        val payload = JSONObject()
-            .put("version", STATE_VERSION)
-            .put("start_url", startUrl)
-            .put("visited", JSONArray(visited.sorted()))
-            .put("queue", JSONArray().apply { queue.forEach { put(JSONArray().put(it.first).put(it.second)) } })
-            .put("downloaded_media", JSONObject().apply { downloadedMedia.forEach { (k, v) -> put(k, v) } })
-            .put("content_hashes", JSONArray(contentHashes.sorted()))
-            .put("pages", JSONArray().apply { pages.forEach { put(it.toJson()) } })
-        // Escritura atómica: un corte a mitad no deja el JSON corrupto.
+        // Se escribe por partes (sin montar todo el JSON en memoria). Las páginas
+        // van aparte, en pages.jsonl; aquí solo cuántas había al guardar.
         val tmp = File(outputDir, ".crawl_state.tmp")
-        tmp.writeText(payload.toString(1), Charsets.UTF_8)
+        tmp.bufferedWriter(Charsets.UTF_8).use { w ->
+            fun q(s: String) = JsonStream.quote(s)
+            w.write("{\n\"version\": $STATE_VERSION,\n\"start_url\": ${q(startUrl)},\n\"visited\": [")
+            visited.sorted().forEachIndexed { i, u -> if (i > 0) w.write(","); w.write("\n"); w.write(q(u)) }
+            w.write("],\n\"queue\": [")
+            queue.forEachIndexed { i, (u, d) -> if (i > 0) w.write(","); w.write("\n["); w.write(q(u)); w.write(",$d]") }
+            w.write("],\n\"downloaded_media\": {")
+            var first = true
+            downloadedMedia.forEach { (k, v) -> if (!first) w.write(","); first = false; w.write("\n"); w.write(q(k)); w.write(": "); w.write(q(v)) }
+            w.write("},\n\"content_hashes\": [")
+            contentHashes.sorted().forEachIndexed { i, h -> if (i > 0) w.write(","); w.write(q(h)) }
+            w.write("],\n\"pages_file\": ${q(PageStore.FILE)},\n\"pages_count\": ${pages.size}\n}\n")
+        }
+        // Escritura atómica: un corte a mitad no deja el JSON corrupto.
         if (!tmp.renameTo(stateFile)) {
             stateFile.delete()
             tmp.renameTo(stateFile)
@@ -163,21 +170,41 @@ class Crawler(
 
     private fun loadState() {
         try {
-            val data = JSONObject(stateFile.readText(Charsets.UTF_8))
-            data.optJSONArray("visited")?.let { a -> for (i in 0 until a.length()) visited += a.getString(i) }
-            data.optJSONObject("downloaded_media")?.let { o -> o.keys().forEach { k -> downloadedMedia[k] = o.getString(k) } }
-            data.optJSONArray("pages")?.let { a -> for (i in 0 until a.length()) pages += Page.fromJson(a.getJSONObject(i)) }
-            data.optJSONArray("content_hashes")?.let { a -> for (i in 0 until a.length()) contentHashes += a.getString(i) }
-            if (contentHashes.isEmpty()) pages.forEach { contentHashes += contentHash(it.blocks) }
-            val q = data.optJSONArray("queue")
-            if (q != null) {
-                for (i in 0 until q.length()) {
-                    val item = q.getJSONArray(i)
-                    queue.add(item.getString(0) to item.getInt(1))
+            var pagesCount = -1
+            var hadInlinePages = false
+            var hadQueue = false
+            JsonStream(stateFile.bufferedReader(Charsets.UTF_8)).use { js ->
+                js.beginObject()
+                while (true) {
+                    when (js.nextKey() ?: break) {
+                        "visited" -> { js.beginArray(); while (js.hasNextElement()) visited += js.readValue() as String }
+                        "downloaded_media" -> { js.beginObject(); while (true) { val k = js.nextKey() ?: break; downloadedMedia[k] = js.readValue() as String } }
+                        "content_hashes" -> { js.beginArray(); while (js.hasNextElement()) contentHashes += js.readValue() as String }
+                        "queue" -> {
+                            hadQueue = true
+                            js.beginArray()
+                            while (js.hasNextElement()) {
+                                val item = js.readValue() as JSONArray
+                                queue.add(item.getString(0) to item.getInt(1))
+                            }
+                        }
+                        // Estados de versiones anteriores (todas las páginas dentro): se pasan a pages.jsonl.
+                        "pages" -> {
+                            hadInlinePages = true
+                            pages.clear()
+                            js.beginArray()
+                            while (js.hasNextElement()) pages.append(Page.fromJson(js.readValue() as JSONObject))
+                        }
+                        "pages_count" -> pagesCount = (js.readValue() as Number).toInt()
+                        else -> js.readValue()
+                    }
                 }
-            } else {
-                visited.removeAll(pages.map { it.url }.toSet())
             }
+            // Las páginas siguen en pages.jsonl: se descartan las escritas después del último guardado
+            // (se volverán a descargar, porque su URL tampoco estaba aún en «visitadas»).
+            if (!hadInlinePages && pagesCount >= 0) pages.truncate(pagesCount)
+            if (contentHashes.isEmpty()) pages.forEach { contentHashes += contentHash(it.blocks) }
+            if (!hadQueue) visited.removeAll(pages.map { it.url }.toSet())
             log("[i] Estado previo cargado: ${pages.size} páginas ya almacenadas, ${queue.size} pendientes en cola.")
         } catch (e: Exception) {
             log("[!] No se pudo cargar estado previo (${e.message}). Se inicia desde cero.")
@@ -205,33 +232,39 @@ class Crawler(
         downloadedMedia[key]?.let { rel -> if (File(outputDir, rel).exists()) return rel }
         if (key in failedMedia) return null
 
+        val tmp = File(mediaDir, ".descarga_${Thread.currentThread().id}.tmp")
         try {
-            val body: ByteArray
+            val head: ByteArray
             val contentType: String
             if (isData) {
                 if (mediaType != "image") return null
                 val decoded = Media.decodeDataUri(mediaUrl) ?: return null
                 if (decoded.first.size < 64) return null // marcadores de posición diminutos
-                body = decoded.first
+                tmp.writeBytes(decoded.first)
                 contentType = decoded.second
             } else {
-                val res = fetcher.fetchBytes(mediaUrl, maxMediaBytes)
-                body = res.body
-                contentType = res.contentType
+                // Directo a disco: un vídeo de cientos de MB nunca pasa entero por la memoria.
+                contentType = fetcher.fetchToFile(mediaUrl, tmp, maxMediaBytes)
             }
-            val ext = Media.guessExt(if (isData) "" else mediaUrl, contentType, mediaType, body)
+            head = tmp.inputStream().use { input -> ByteArray(32).let { b -> b.copyOf(maxOf(0, input.read(b))) } }
+            val ext = Media.guessExt(if (isData) "" else mediaUrl, contentType, mediaType, head)
             if (ext == null) {
+                tmp.delete()
                 failedMedia += key
                 return null
             }
             val filename = Urls.safeFilename(key, ext)
-            File(mediaDir, filename).writeBytes(body)
+            val dest = File(mediaDir, filename)
+            dest.delete()
+            if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = true); tmp.delete() }
             val rel = "media/$filename"
             downloadedMedia[key] = rel
             return rel
         } catch (e: MediaTooLargeException) {
+            tmp.delete()
             log("[!] $mediaType omitido por tamaño (${e.message}): $mediaUrl")
         } catch (e: Exception) {
+            tmp.delete()
             log("[!] Error descargando $mediaType (${mediaUrl.take(120)}): ${e.message}")
         }
         failedMedia += key
@@ -277,20 +310,21 @@ class Crawler(
     /** pending_urls.txt: la cola actual (profundidad y URL), como en la versión de escritorio. */
     private fun writePending() {
         try {
-            val lines = queue.filter { it.first !in visited }.map { "${it.second}\t${it.first}" }
-            File(outputDir, PENDING_FILE).writeText(
-                "# ${lines.size} URLs pendientes · ${pages.size} páginas guardadas · ${visited.size} visitadas\n" +
-                    lines.joinToString("\n") + if (lines.isNotEmpty()) "\n" else "",
-                Charsets.UTF_8,
-            )
+            val n = queue.count { it.first !in visited }
+            File(outputDir, PENDING_FILE).bufferedWriter(Charsets.UTF_8).use { w ->
+                w.write("# $n URLs pendientes · ${pages.size} páginas guardadas · ${visited.size} visitadas\n")
+                for ((u, d) in queue) if (u !in visited) { w.write("$d\t$u\n") }
+            }
         } catch (_: Exception) {
         }
     }
 
     /** En rastreos largos el estado (que crece con cada página) se guarda como mucho cada 15 s. */
-    private fun saveStateThrottled() {
+    private fun saveStateThrottled(): Boolean {
         val interval = if (pages.size > 200) 15_000L else 0L
-        if (System.currentTimeMillis() - lastSave >= interval) saveState()
+        if (System.currentTimeMillis() - lastSave < interval) return false
+        saveState()
+        return true
     }
 
     fun crawl(fetcher: Fetcher): List<Page> {
@@ -362,7 +396,7 @@ class Crawler(
                         log("[=] Contenido duplicado, se omite: $pageUrl")
                     } else {
                         contentHashes += digest
-                        pages += Page(pageUrl, depth, extracted.title, extracted.blocks, extracted.links)
+                        pages.append(Page(pageUrl, depth, extracted.title, extracted.blocks, extracted.links))
                         log("[${pages.size}/$limitLabel] (prof. $depth) $pageUrl · ${queue.size} en cola")
                     }
                 } else {
@@ -379,8 +413,7 @@ class Crawler(
                 }
 
                 inProgress = null
-                saveStateThrottled()
-                writePending()
+                if (saveStateThrottled()) writePending()
                 progress(null)
                 if (queue.isNotEmpty() && pages.size < maxPages) sleepInterruptibly(delayMs)
             }

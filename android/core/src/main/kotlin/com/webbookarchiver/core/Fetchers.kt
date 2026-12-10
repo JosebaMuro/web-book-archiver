@@ -67,6 +67,16 @@ interface Fetcher : AutoCloseable {
     fun render(url: String): RenderResult
     @Throws(FetchException::class)
     fun fetchBytes(url: String, maxBytes: Long? = null): BytesResult
+    /**
+     * Descarga [url] directamente al fichero [dest] (sin pasar entero por la
+     * memoria) y devuelve el content-type. Si falla, [dest] puede quedar a medias.
+     */
+    @Throws(FetchException::class)
+    fun fetchToFile(url: String, dest: java.io.File, maxBytes: Long? = null): String {
+        val r = fetchBytes(url, maxBytes)
+        dest.writeBytes(r.body)
+        return r.contentType
+    }
     fun fetchText(url: String): String? = try {
         String(fetchBytes(url, 512L * 1024).body, Charsets.UTF_8)
     } catch (_: FetchException) {
@@ -126,6 +136,12 @@ open class StaticFetcher(
     }
 
     private fun readBody(conn: HttpURLConnection, maxBytes: Long?): ByteArray {
+        val out = ByteArrayOutputStream()
+        copyBody(conn, out, maxBytes)
+        return out.toByteArray()
+    }
+
+    private fun copyBody(conn: HttpURLConnection, out: java.io.OutputStream, maxBytes: Long?) {
         val length = conn.contentLengthLong
         if (maxBytes != null && length > maxBytes) {
             throw MediaTooLargeException("${length / (1024 * 1024)} MB > límite")
@@ -144,7 +160,6 @@ open class StaticFetcher(
             else -> raw
         }
         stream.use { input ->
-            val out = ByteArrayOutputStream()
             val buf = ByteArray(64 * 1024)
             var total = 0L
             while (true) {
@@ -154,7 +169,6 @@ open class StaticFetcher(
                 if (maxBytes != null && total > maxBytes) throw MediaTooLargeException("supera el límite de tamaño")
                 out.write(buf, 0, n)
             }
-            return out.toByteArray()
         }
     }
 
@@ -188,6 +202,23 @@ open class StaticFetcher(
             val status = conn.responseCode
             if (status >= 400) throw FetchException("HTTP $status")
             return BytesResult(readBody(conn, maxBytes), (conn.contentType ?: "").lowercase())
+        } catch (e: FetchException) {
+            throw e
+        } catch (e: Exception) {
+            throw FetchException(e.message ?: e.javaClass.simpleName)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    override fun fetchToFile(url: String, dest: java.io.File, maxBytes: Long?): String {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = open(url, "*/*")
+            val status = conn.responseCode
+            if (status >= 400) throw FetchException("HTTP $status")
+            dest.outputStream().buffered(256 * 1024).use { copyBody(conn, it, maxBytes) }
+            return (conn.contentType ?: "").lowercase()
         } catch (e: FetchException) {
             throw e
         } catch (e: Exception) {
