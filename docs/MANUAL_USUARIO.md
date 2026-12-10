@@ -30,12 +30,12 @@ necesarias: **no hace falta instalar Python**.
 
 | Sistema | Paquete | Cómo instalar |
 |---|---|---|
-| Windows 10/11 (64 bits) | `web-book-archiver-1.7.1-win64.msi` | Doble clic y seguir el asistente. Crea en el menú Inicio y en el escritorio el acceso «Web Book Archiver», que abre la ventana. |
-| Windows (portable) | `web-book-archiver-1.7.1-win64.exe` | Un solo fichero, sin instalación: doble clic abre la ventana; desde una consola funciona como línea de comandos. |
-| Windows (portable, carpeta) | `web-book-archiver-1.7.1-win64-portable.zip` | Descomprimir y abrir `web-book-archiver-gui.exe` (ventana). `web-book-archiver.exe` es la versión de consola. Arranca más rápido que el `.exe` único. |
-| Debian / Ubuntu / Mint | `web-book-archiver_1.7.1_amd64.deb` | `sudo apt install ./web-book-archiver_1.7.1_amd64.deb`. Aparece en el menú de aplicaciones. |
-| Cualquier Linux (AppImage) | `web-book-archiver-1.7.1-x86_64.AppImage` | `chmod +x` y doble clic (abre la ventana). No instala nada. |
-| Cualquier Linux (instalador) | `web-book-archiver-1.7.1-linux-x86_64.run` | `sh web-book-archiver-1.7.1-linux-x86_64.run`. Añade los accesos al menú de aplicaciones. |
+| Windows 10/11 (64 bits) | `web-book-archiver-1.7.2-win64.msi` | Doble clic y seguir el asistente. Crea en el menú Inicio y en el escritorio el acceso «Web Book Archiver», que abre la ventana. |
+| Windows (portable) | `web-book-archiver-1.7.2-win64.exe` | Un solo fichero, sin instalación: doble clic abre la ventana; desde una consola funciona como línea de comandos. |
+| Windows (portable, carpeta) | `web-book-archiver-1.7.2-win64-portable.zip` | Descomprimir y abrir `web-book-archiver-gui.exe` (ventana). `web-book-archiver.exe` es la versión de consola. Arranca más rápido que el `.exe` único. |
+| Debian / Ubuntu / Mint | `web-book-archiver_1.7.2_amd64.deb` | `sudo apt install ./web-book-archiver_1.7.2_amd64.deb`. Aparece en el menú de aplicaciones. |
+| Cualquier Linux (AppImage) | `web-book-archiver-1.7.2-x86_64.AppImage` | `chmod +x` y doble clic (abre la ventana). No instala nada. |
+| Cualquier Linux (instalador) | `web-book-archiver-1.7.2-linux-x86_64.run` | `sh web-book-archiver-1.7.2-linux-x86_64.run`. Añade los accesos al menú de aplicaciones. |
 | Desde el código fuente | `web-book-archiver-src.zip` | Ver apartado 2.3. |
 
 Los paquetes Linux funcionan en distribuciones con glibc 2.35 o superior
@@ -45,14 +45,22 @@ Los paquetes Linux funcionan en distribuciones con glibc 2.35 o superior
 > («Más información» → «Ejecutar de todas formas»). El `.msi` también crea «Web Book
 > Archiver (terminal)» y «Web Book Archiver (consola)» en el menú Inicio.
 
-### 2.1 Primer uso: descargar el navegador (recomendado)
+### 2.1 El navegador para webs con JavaScript
 
 Para leer webs que se generan con JavaScript, la herramienta usa un Chromium sin ventana.
-Se descarga **una sola vez** (unos 150 MB):
+Desde la 1.7.2, si no lo has descargado, usa automáticamente el navegador que ya tengas:
+**Edge, Chrome o Brave** y, si no hay ninguno, **Firefox** (en Linux, Chromium, Chrome o
+Firefox). Con el motor **firefox** (`--engine firefox`) se usa siempre Firefox; los paquetes
+incluyen geckodriver, así que no hay que descargar nada. Si no hay ningún navegador, se descarga **una sola vez** (unos 150 MB) con *Herramientas › Instalar Chromium*
+en la ventana (la propia ventana lo ofrece si hace falta), el botón «Instalar Chromium» de
+la terminal o:
 
 ```bash
 web-book-archiver --install-browser
 ```
+
+Se guarda en `%LOCALAPPDATA%\ms-playwright` (Windows) o `~/.cache/ms-playwright` (Linux),
+así sirve para todas las versiones del programa, también para el `.exe` único.
 
 Si no lo instalas, la herramienta sigue funcionando con el **motor estático**, que es
 más rápido y ligero pero no ejecuta JavaScript (sirve para la mayoría de blogs,
@@ -74,7 +82,7 @@ Requiere **Python 3.10 o superior**.
 **Linux / macOS**
 
 ```bash
-unzip web-book-archiver-src.zip && cd web-book-archiver-1.7.1
+unzip web-book-archiver-src.zip && cd web-book-archiver-1.7.2
 ./scripts/install.sh
 source .venv/bin/activate
 python main.py https://ejemplo.com
@@ -129,6 +137,27 @@ mismo y guardan los mismos ficheros:
 
 Menús: *Archivo › Regenerar libros de la carpeta…* (como `--rebuild`), *Herramientas ›
 Instalar Chromium* (como `--install-browser`) y *Ayuda › Manual de usuario (PDF)*.
+
+### 3.1.0 Índice primero (capítulos en orden)
+
+Con «Índice primero» (activado por defecto; `--order index`) el trabajo va en dos fases:
+
+1. **Índice**: se recogen las direcciones del sitio (sitemap y enlaces de cada página, sin
+   descargar imágenes) y se ordenan por su ruta, con los números en orden natural
+   (`cap-2` antes que `cap-10`). Se guarda en `indice_urls.txt`.
+2. **Lectura**: las páginas se leen y archivan en ese orden; lo que aparezca después
+   (por ejemplo, enlaces que solo crea JavaScript) se coloca en su sitio del índice.
+
+Así los capítulos del EPUB y del PDF salen correlativos. Con `--order crawl` se usa el
+orden antiguo (según se van encontrando los enlaces).
+
+### 3.1.1 Fascículos (archivos grandes)
+
+Si el archivo es muy grande, EPUB y PDF se reparten en **fascículos** de como mucho 500 MB
+(aproximado) sin cortar ningún capítulo: `ejemplo_com_fasciculo_01.pdf`,
+`ejemplo_com_fasciculo_02.pdf`… Cada uno lleva en el título «Fascículo N de M (capítulos
+X–Y)». El tamaño se cambia en «Fascículos de máx. (MB)» (0 = un solo libro) o con
+`--volume-mb 300`; `--volume-chapters 200` limita además los capítulos por fascículo.
 
 ### 3.2 Terminal
 

@@ -51,6 +51,8 @@ class Options:
     no_av: bool = False
     restart: bool = False
     insecure: bool = False
+    volume_mb: float = 500
+    index_order: bool = True
 
     def output_dir(self) -> Path:
         return output_dir_for(self.output_root or default_output_root(), self.url)
@@ -62,7 +64,9 @@ class Options:
         else:
             args += ["-n", str(self.max_pages), "--max-depth", str(self.max_depth)]
         args += ["-d", str(self.delay), "--engine", self.engine,
-                 "--format", ",".join(sorted(self.formats or {"epub", "pdf"}))]
+                 "--format", ",".join(sorted(self.formats or {"epub", "pdf"})),
+                 "--volume-mb", f"{max(0.0, self.volume_mb):g}",
+                 "--order", "index" if self.index_order else "crawl"]
         if self.title.strip():
             args += ["--title", self.title.strip()]
         if self.prefix.strip():

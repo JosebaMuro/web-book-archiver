@@ -10,3 +10,4 @@ salida_archivo/
 *.keystore
 *.jks
 local.properties
+packaging/geckodriver/

@@ -10,6 +10,11 @@
     <Media Id="1" Cabinet="wba.cab" EmbedCab="yes" />
     <Icon Id="AppIcon" SourceFile="$(var.IconFile)" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <!-- wixl no rellena File.Version: para Windows Installer todos los ficheros son «sin versión»
+         y, si ya hay un .exe/.dll con versión en la carpeta (instalación anterior), decide no
+         copiarlo; luego RemoveExistingProducts borra el viejo y el programa queda sin
+         python312.dll ni .exe. «a» = reinstalar todos los ficheros siempre. -->
+    <Property Id="REINSTALLMODE" Value="amus" />
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">

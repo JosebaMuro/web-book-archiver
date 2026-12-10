@@ -87,3 +87,28 @@ def restore_child_library_path() -> None:
             os.environ[var] = orig
         else:
             os.environ.pop(var, None)
+
+
+def configure_browsers() -> None:
+    """Guarda Chromium en una carpeta fija también en los ejecutables empaquetados.
+
+    Playwright, dentro de PyInstaller, busca los navegadores en su propia carpeta del
+    paquete (``PLAYWRIGHT_BROWSERS_PATH=0``). En el ``.exe`` único esa carpeta es temporal
+    y se borra al salir: ``--install-browser`` se perdía y luego no se encontraba Chromium.
+    """
+    if bundle_dir() is None:
+        return
+    current = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if current and current != "0":
+        return
+    bundled = bundle_dir() / "playwright" / "driver" / "package" / ".local-browsers"
+    if not getattr(sys, "_MEIPASS", "").startswith(tempfile.gettempdir()) and bundled.is_dir() and any(bundled.iterdir()):
+        return  # instalación antigua dentro de la carpeta del programa: se sigue usando
+    if sys.platform.startswith("win"):
+        root = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        path = os.path.join(root, "ms-playwright")
+    elif sys.platform == "darwin":
+        path = os.path.expanduser("~/Library/Caches/ms-playwright")
+    else:
+        path = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "ms-playwright")
+    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = path

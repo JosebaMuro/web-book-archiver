@@ -86,3 +86,25 @@ def test_gui_window_opens(tmp_path):
         root.update()
     finally:
         root.destroy()
+
+
+def test_frozen_browsers_path_is_persistent(monkeypatch, tmp_path):
+    from src import runtime_env
+
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path / "_MEI123"), raising=False)
+    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    runtime_env.configure_browsers()
+    path = os.environ["PLAYWRIGHT_BROWSERS_PATH"]
+    assert path != "0" and "_MEI123" not in path and path.endswith("ms-playwright")
+
+
+def test_system_browser_fallback(monkeypatch, tmp_path):
+    from src import fetchers
+
+    fake = tmp_path / "msedge.exe"
+    fake.write_text("")
+    monkeypatch.setattr(fetchers, "system_browser_candidates", lambda: [str(tmp_path / "no"), str(fake)])
+    assert fetchers.find_system_browser() == str(fake)
+    assert fetchers._is_missing_browser(Exception("Executable doesn't exist at C:\\x\\chrome.exe"))

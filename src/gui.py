@@ -22,6 +22,8 @@ class ArchiverWindow:
         self.events: "queue.Queue[tuple[str, object]]" = queue.Queue()
         self.last_output: Path | None = None
         self.on_finished = None  # prueba automática (WBA_UI_SMOKE)
+        self.missing_browser = False
+        self.retry_after_install = False
 
         root.title(f"{__app_name__} {__version__}")
         root.minsize(720, 560)
@@ -47,6 +49,8 @@ class ArchiverWindow:
         self.v_noav = tk.BooleanVar(value=False)
         self.v_restart = tk.BooleanVar(value=False)
         self.v_insecure = tk.BooleanVar(value=False)
+        self.v_volume = tk.DoubleVar(value=500)
+        self.v_index = tk.BooleanVar(value=True)
         self.v_status = tk.StringVar(value="Escribe la dirección de una web y pulsa «Archivar».")
 
         self._build_menu()
@@ -121,6 +125,8 @@ class ArchiverWindow:
             row=1, column=3, sticky="w", padx=PAD, pady=(PAD, 0))
         ttk.Checkbutton(opts, text="Incluir subdominios", variable=self.v_sub).grid(
             row=2, column=1, columnspan=2, sticky="w", padx=PAD, pady=(PAD, 0))
+        ttk.Checkbutton(opts, text="Índice primero (URLs ordenadas, capítulos correlativos)",
+                        variable=self.v_index).grid(row=2, column=3, columnspan=2, sticky="w", padx=PAD, pady=(PAD, 0))
 
         outs = ttk.LabelFrame(frm, text="Resultado y motor", padding=PAD)
         outs.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(PAD, 0))
@@ -128,13 +134,17 @@ class ArchiverWindow:
         ttk.Checkbutton(outs, text="PDF", variable=self.v_pdf).grid(row=0, column=1, sticky="w", padx=PAD)
         ttk.Checkbutton(outs, text="Grafo de conocimiento", variable=self.v_graph).grid(row=0, column=2, sticky="w", padx=PAD)
         ttk.Label(outs, text="Motor:").grid(row=0, column=3, sticky="e", padx=(PAD * 3, PAD))
-        ttk.Combobox(outs, textvariable=self.v_engine, values=("auto", "browser", "static"),
+        ttk.Combobox(outs, textvariable=self.v_engine, values=("auto", "browser", "firefox", "static"),
                      state="readonly", width=9).grid(row=0, column=4, sticky="w")
         ttk.Checkbutton(outs, text="Sin audio/vídeo", variable=self.v_noav).grid(row=1, column=0, sticky="w", pady=(PAD, 0))
         ttk.Checkbutton(outs, text="Empezar de cero (no reanudar)", variable=self.v_restart).grid(
             row=1, column=1, columnspan=2, sticky="w", padx=PAD, pady=(PAD, 0))
         ttk.Checkbutton(outs, text="Aceptar certificados no válidos", variable=self.v_insecure).grid(
             row=1, column=3, columnspan=2, sticky="w", padx=PAD, pady=(PAD, 0))
+        ttk.Label(outs, text="Fascículos de máx. (MB, 0 = un solo libro):").grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(PAD, 0))
+        ttk.Spinbox(outs, from_=0, to=100000, increment=50, width=8, textvariable=self.v_volume).grid(
+            row=2, column=2, sticky="w", padx=PAD, pady=(PAD, 0))
 
         btns = ttk.Frame(frm)
         btns.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(PAD * 2, 0))
@@ -181,6 +191,7 @@ class ArchiverWindow:
             return None
         try:
             pages, depth, delay = int(self.v_pages.get()), int(self.v_depth.get()), float(self.v_delay.get())
+            volume = float(self.v_volume.get())
         except (tk.TclError, ValueError):
             messagebox.showwarning(__app_name__, "Revisa los números de páginas, profundidad y pausa.")
             return None
@@ -188,11 +199,13 @@ class ArchiverWindow:
                        max_pages=max(0, pages), max_depth=depth, whole_domain=self.v_whole.get(),
                        prefix=self.v_prefix.get(), delay=max(0.0, delay), engine=self.v_engine.get(),
                        formats=formats, subdomains=self.v_sub.get(), no_av=self.v_noav.get(),
-                       restart=self.v_restart.get(), insecure=self.v_insecure.get())
+                       restart=self.v_restart.get(), insecure=self.v_insecure.get(),
+                       volume_mb=max(0.0, volume), index_order=self.v_index.get())
 
     def _launch(self, args: list[str], status: str, stoppable: bool = True) -> None:
         if self.run and self.run.running:
             return
+        self.missing_browser = False
         self._clear_log()
         self._append(f"$ web-book-archiver {' '.join(args)}\n")
         self.run = CliRun(args, lambda line: self.events.put(("line", line)),
@@ -217,7 +230,7 @@ class ArchiverWindow:
         self.last_output = Path(d)
         formats = ",".join(sorted({f for f, v in (("epub", self.v_epub), ("pdf", self.v_pdf),
                                                   ("graph", self.v_graph)) if v.get()} or {"epub", "pdf"}))
-        args = ["--rebuild", "-o", d, "--format", formats]
+        args = ["--rebuild", "-o", d, "--format", formats, "--volume-mb", f"{max(0.0, float(self.v_volume.get())):g}"]
         if self.v_title.get().strip():
             args += ["--title", self.v_title.get().strip()]
         self._launch(args, "Regenerando libros…", stoppable=False)
@@ -277,6 +290,8 @@ class ArchiverWindow:
             while True:
                 kind, value = self.events.get_nowait()
                 if kind == "line":
+                    if "No se pudo iniciar Chromium" in str(value):
+                        self.missing_browser = True
                     self._append(f"{value}\n")
                 else:
                     self._finished(int(value))  # type: ignore[arg-type]
@@ -293,6 +308,17 @@ class ArchiverWindow:
         msgs = {0: "Terminado. Pulsa «Abrir carpeta» para ver los libros.",
                 2: "No se obtuvo contenido válido de esa web."}
         self.v_status.set(msgs.get(code, f"Terminó con errores (código {code}). Revisa el registro."))
+        if self.retry_after_install:
+            self.retry_after_install = False
+            if code == 0:
+                self.root.after(300, self._start)
+            return
+        if self.missing_browser and not self.on_finished and messagebox.askyesno(
+                __app_name__, "No se encontró ningún navegador (Chromium, Edge, Chrome ni Firefox).\n\n"
+                "¿Descargarlo ahora (unos 150 MB, solo una vez) y volver a archivar?\n"
+                "También puedes elegir el motor «static» (sin JavaScript)."):
+            self.retry_after_install = True
+            self._install_browser()
 
     def _on_close(self) -> None:
         if self.run and self.run.running:

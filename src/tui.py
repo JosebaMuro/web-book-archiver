@@ -41,6 +41,7 @@ class ArchiverTUI(App):
         self.run_: CliRun | None = None
         self.last_output: Path | None = None
         self.smoke_marker: str | None = None
+        self.missing_browser = False
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -63,12 +64,14 @@ class ArchiverTUI(App):
                 yield Label("Prefijo / pausa (s):")
                 yield Input(placeholder="/docs/", id="prefix")
                 yield Input("0.8", id="delay", classes="small", type="number")
+                yield Label(" Fascículos (MB):")
+                yield Input("500", id="volume", classes="small", type="number")
             with Horizontal(classes="row"):
                 yield Label("Formatos:")
                 yield Checkbox("EPUB", True, id="epub")
                 yield Checkbox("PDF", True, id="pdf")
                 yield Checkbox("Grafo", id="graph")
-                yield Select([("Motor: auto", "auto"), ("Motor: Chromium", "browser"),
+                yield Select([("Motor: auto", "auto"), ("Motor: Chromium", "browser"), ("Motor: Firefox", "firefox"),
                               ("Motor: estático", "static")], value="auto", allow_blank=False, id="engine")
             with Horizontal(classes="row"):
                 yield Label("Opciones:")
@@ -76,6 +79,7 @@ class ArchiverTUI(App):
                 yield Checkbox("Sin audio/vídeo", id="noav")
                 yield Checkbox("Empezar de cero", id="restart")
                 yield Checkbox("HTTPS no válido", id="insecure")
+                yield Checkbox("Índice primero", True, id="index")
         with Horizontal(id="buttons"):
             yield Button("Archivar", variant="primary", id="start")
             yield Button("Detener", variant="error", id="stop", disabled=True)
@@ -122,6 +126,7 @@ class ArchiverTUI(App):
         try:
             pages, depth = int(self._val("pages") or 25), int(self._val("depth") or 4)
             delay = float(self._val("delay") or 0.8)
+            volume = float(self._val("volume") or 500)
         except ValueError:
             self._status("[!] Revisa páginas, profundidad y pausa.")
             return None
@@ -131,15 +136,22 @@ class ArchiverTUI(App):
                        prefix=self._val("prefix"), delay=max(0.0, delay),
                        engine=engine if isinstance(engine, str) else "auto", formats=formats,
                        subdomains=self._chk("sub"), no_av=self._chk("noav"),
-                       restart=self._chk("restart"), insecure=self._chk("insecure"))
+                       restart=self._chk("restart"), insecure=self._chk("insecure"),
+                       volume_mb=max(0.0, volume), index_order=self._chk("index"))
 
     def _launch(self, args: list[str], status: str, stoppable: bool = True) -> None:
         if self.run_ and self.run_.running:
             return
         log = self.query_one("#log", RichLog)
         log.clear()
+        self.missing_browser = False
         log.write(f"$ web-book-archiver {' '.join(args)}")
-        self.run_ = CliRun(args, lambda line: self.call_from_thread(log.write, line),
+        def on_line(line: str) -> None:
+            if "No se pudo iniciar Chromium" in line:
+                self.missing_browser = True
+            self.call_from_thread(log.write, line)
+
+        self.run_ = CliRun(args, on_line,
                            lambda code: self.call_from_thread(self._finished, code), stoppable=stoppable)
         self.query_one("#start", Button).disabled = True
         stop = self.query_one("#stop", Button)
@@ -158,6 +170,8 @@ class ArchiverTUI(App):
         msgs = {0: "Terminado. Ctrl+O abre la carpeta con los libros.",
                 2: "No se obtuvo contenido válido de esa web."}
         self._status(msgs.get(code, f"Terminó con errores (código {code}). Revisa el registro."))
+        if self.missing_browser:
+            self._status("Falta Chromium: pulsa «Instalar Chromium» y vuelve a archivar, o usa el motor estático.")
 
     # -------------------------------------------------------------- acciones
     def action_start(self) -> None:

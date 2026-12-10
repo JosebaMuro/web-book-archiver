@@ -178,6 +178,25 @@ extracción sin red.
   (`target-counter`) y pie «Página X de Y». `base_url` es la URI de la carpeta de salida con
   barra final, para resolver `media/…`.
 
+### 2.6.1 Índice de URLs (`url_index.py`, 1.7.2)
+
+Con `order="index"` (por defecto) `crawl()` hace primero `_build_index()`: sitemaps
+(`Sitemap:` de robots.txt, `/sitemap.xml`, `/sitemap_index.xml`, índices y `.xml.gz`) y un
+recorrido en anchura con `StaticFetcher` que solo lee enlaces `<a href>` (tope: 5 × páginas,
+mínimo 200; 100 000 sin límite), respetando alcance, robots y profundidad. `index_key` ordena
+por host, segmentos de ruta con orden natural (`index.html` = su carpeta) y query; la URL
+inicial va primero. La cola se reordena cada vez que se añaden enlaces y las páginas se
+devuelven ordenadas por esa clave. `indice_urls.txt` y `index_built` (en el estado) permiten
+reanudar sin repetir la fase 1.
+
+### 2.7.0 Fascículos (`volumes.py`, `Volumes.kt`, 1.7.2)
+
+`split_volumes` agrupa las páginas en orden, sin partir ninguna, hasta un tamaño estimado
+(`--volume-mb`, 500 por defecto: imágenes admitidas en EPUB, contadas una vez por fascículo,
+más 2 bytes por carácter de texto y 6 KB por capítulo, ×1,15) y un máximo de capítulos
+(`--volume-chapters`). Con más de un fascículo los ficheros son `<base>_fasciculo_NN.{epub,pdf}`
+y se borran los fascículos de ejecuciones anteriores. El grafo sigue siendo uno solo.
+
 ### 2.7.1 Grafo de conocimiento (`graph.py`, 1.7.0)
 
 - Nodos: `page` (una por página), `section` (encabezados h1-h3, máx. 15 por página),
@@ -244,13 +263,13 @@ Variable `WBA_BROWSER_PATH`: Chromium alternativo para las pruebas y la CLI.
 | Paquete | Cómo se construye | Probado en |
 |---|---|---|
 | `web-book-archiver-src.zip` | `git archive` | — |
-| `web-book-archiver_1.7.1_amd64.deb` | `packaging/linux/build_linux.sh` (PyInstaller + `dpkg-deb`) | Ubuntu 24.04 limpio: instalar, generar EPUB/PDF, desinstalar |
-| `web-book-archiver-1.7.1-x86_64.AppImage` | ídem (`appimagetool` + runtime type2) | Debian 12 mínimo (sin fuentes) |
-| `web-book-archiver-1.7.1-linux-x86_64.run` | ídem (`makeself`) | Fedora 40, usuario sin privilegios; desinstalación |
-| `web-book-archiver-1.7.1-linux-x86_64.tar.gz` | ídem | — |
-| `web-book-archiver-1.7.1-win64.exe` (un solo fichero) | PyInstaller bajo Wine (`packaging/windows/build_windows_wine.sh`) | Wine 9 |
-| `web-book-archiver-1.7.1-win64.msi` | `wixl` (msitools) sobre la carpeta de PyInstaller | Wine: instalación silenciosa, uso y desinstalación |
-| `web-book-archiver-1.7.1-win64-portable.zip` | carpeta de PyInstaller | Wine |
+| `web-book-archiver_1.7.2_amd64.deb` | `packaging/linux/build_linux.sh` (PyInstaller + `dpkg-deb`) | Ubuntu 24.04 limpio: instalar, generar EPUB/PDF, desinstalar |
+| `web-book-archiver-1.7.2-x86_64.AppImage` | ídem (`appimagetool` + runtime type2) | Debian 12 mínimo (sin fuentes) |
+| `web-book-archiver-1.7.2-linux-x86_64.run` | ídem (`makeself`) | Fedora 40, usuario sin privilegios; desinstalación |
+| `web-book-archiver-1.7.2-linux-x86_64.tar.gz` | ídem | — |
+| `web-book-archiver-1.7.2-win64.exe` (un solo fichero) | PyInstaller bajo Wine (`packaging/windows/build_windows_wine.sh`) | Wine 9 |
+| `web-book-archiver-1.7.2-win64.msi` | `wixl` (msitools) sobre la carpeta de PyInstaller | Wine: instalación silenciosa, uso y desinstalación |
+| `web-book-archiver-1.7.2-win64-portable.zip` | carpeta de PyInstaller | Wine |
 
 Los binarios Linux se compilan en Ubuntu 22.04, por lo que requieren **glibc ≥ 2.35**.
 Incluyen Python, todas las librerías, Pango/HarfBuzz/fontconfig y fuentes DejaVu
@@ -260,6 +279,19 @@ las del sistema: sin ello WeasyPrint fallaba en sistemas sin fuentes).
 Los binarios Windows incluyen las DLL de GTK 3.24.31 (Pango, HarfBuzz, fontconfig) del
 *GTK for Windows Runtime Environment Installer*, recogidas por el hook de PyInstaller de
 WeasyPrint.
+
+**Navegador del sistema y carpeta de Chromium (1.7.2)**: dentro de PyInstaller,
+Playwright pone `PLAYWRIGHT_BROWSERS_PATH=0` (navegadores dentro del paquete); en el `.exe`
+único esa carpeta es temporal (`_MEIxxxx`) y Chromium «desaparecía».
+`runtime_env.configure_browsers()` fija la carpeta estándar antes de cargar Playwright. Si
+falta el Chromium de Playwright, `BrowserFetcher` lanza Edge, Chrome, Chromium o Brave del
+sistema (`fetchers.find_system_browser`) con `executable_path`. Si tampoco hay, o con
+`--engine firefox`, `FirefoxFetcher` usa el Firefox instalado con Selenium (Playwright solo
+admite su Firefox parcheado) con el geckodriver incluido en el paquete
+(`tools/fetch_geckodriver.sh` lo deja en `packaging/geckodriver/` antes de PyInstaller; el CI
+exige que esté con `WBA_REQUIRE_GECKODRIVER=1`); desde el código fuente, Selenium Manager lo
+descarga a `~/.cache/selenium`;
+los medios se bajan con urllib y la publicidad se filtra en el HTML.
 
 **Chromium no se incluye** (≈ 150 MB por plataforma, y Playwright exige que coincida con su
 versión): se descarga una vez con `--install-browser` en `~/.cache/ms-playwright` o

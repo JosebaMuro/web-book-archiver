@@ -45,7 +45,11 @@ jobs:
           curl -sSLo /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           curl -sSLo /tmp/runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
           chmod +x /tmp/appimagetool
+      - name: geckodriver (motor Firefox) dentro del paquete
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: tools/fetch_geckodriver.sh linux
       - name: Paquetes Linux
+        env: { WBA_REQUIRE_GECKODRIVER: "1" }
         run: PYTHON=/tmp/venv/bin/python APPIMAGETOOL=/tmp/appimagetool APPIMAGE_RUNTIME=/tmp/runtime-x86_64 packaging/linux/build_linux.sh dist-packages
       - name: Prueba rápida
         run: |
@@ -63,6 +67,11 @@ jobs:
           WBA_UI_SMOKE=/tmp/tui.txt WBA_UI_SMOKE_OUT=/tmp/t timeout 180 script -qec "web-book-archiver --tui" /dev/null >/dev/null
           cat /tmp/tui.txt; grep -q "tui exit=0" /tmp/tui.txt; test -s /tmp/t/127_0_0_1_8765/127_0_0_1_8765.epub
           desktop-file-validate /usr/share/applications/web-book-archiver*.desktop || true
+      - name: Prueba del motor Firefox
+        run: |
+          which firefox && firefox --version
+          web-book-archiver http://127.0.0.1:8765/ -o /tmp/ff -d 0 --engine firefox | tee /tmp/ff.txt
+          grep -q "geckodriver incluido" /tmp/ff.txt && test -s /tmp/ff/127_0_0_1_8765.pdf
       - name: Código fuente (.zip)
         run: git archive --format=zip --prefix=web-book-archiver-${GITHUB_REF_NAME#v}/ -o dist-packages/web-book-archiver-src.zip HEAD
       - uses: actions/upload-artifact@v4
@@ -84,7 +93,12 @@ jobs:
           Rename-Item 'gtk\$_63_' bin
           "$PWD\gtk\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - run: pip install -r requirements.txt pyinstaller
+      - name: geckodriver (motor Firefox) dentro del paquete
+        shell: bash
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: tools/fetch_geckodriver.sh windows
       - name: PyInstaller (carpeta y exe único)
+        env: { WBA_REQUIRE_GECKODRIVER: "1" }
         shell: pwsh
         run: |
           pyinstaller packaging/web-book-archiver.spec --noconfirm --distpath dist
@@ -118,6 +132,23 @@ jobs:
           if (!$p.WaitForExit(300000)) { $p.Kill(); Write-Error "la ventana no terminó"; exit 1 }
           Get-Content gui-onefile.txt
           if (!(Select-String -Quiet -Path gui-onefile.txt -Pattern 'gui exit=0')) { exit 1 }
+      - name: Prueba del motor Chromium sin instalar (usa Edge del sistema)
+        shell: pwsh
+        run: |
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notlike '*gtk*' }) -join ';'
+          Start-Process python -ArgumentList '-m','http.server','8767','-d','tests/fixtures/site'
+          Start-Sleep 2
+          $env:LOCALAPPDATA = "$PWD\vacio"   # sin Chromium de Playwright
+          dist-onefile\web-book-archiver.exe http://127.0.0.1:8767/ -o eb -d 0 --engine browser 2>&1 | Tee-Object eb.txt
+          if (!(Select-String -Quiet -Path eb.txt -Pattern 'navegador del sistema')) { exit 1 }
+          if (!(Test-Path eb\127_0_0_1_8767.pdf)) { exit 1 }
+      - name: Prueba del motor Firefox (Firefox instalado en el runner)
+        shell: pwsh
+        run: |
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notlike '*gtk*' }) -join ';'
+          dist-onefile\web-book-archiver.exe http://127.0.0.1:8767/ -o ff -d 0 --engine firefox 2>&1 | Tee-Object ff.txt
+          if (!(Select-String -Quiet -Path ff.txt -Pattern 'geckodriver incluido')) { exit 1 }
+          if (!(Test-Path ff\127_0_0_1_8767.pdf)) { exit 1 }
       - name: Prueba de la terminal (TUI)
         continue-on-error: true
         shell: pwsh
@@ -153,9 +184,87 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: windows-installers, path: out/* }
 
+  msi-install:
+    # Instala el MSI en un Windows real (también como actualización de la release anterior) y lo arranca.
+    needs: msi
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: windows-installers, path: inst }
+      - uses: actions/download-artifact@v4
+        with: { name: windows, path: win }
+      - name: Instalar la versión anterior publicada (para probar la actualización)
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v1.7.1 --pattern "*.msi" --dir prev
+          $msi = (Get-ChildItem prev\*.msi)[0].FullName
+          $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'prev.log' -Wait -PassThru
+          "instalación anterior: $($p.ExitCode)"
+          # Diagnóstico del fallo «Failed to load Python DLL» visto con la 1.7.1 instalada.
+          $dir = "C:\Program Files\Web Book Archiver"
+          "python312.dll presente: $(Test-Path "$dir\_internal\python312.dll")"
+          "ficheros instalados: $((Get-ChildItem -Recurse -File $dir).Count)"
+          & "$dir\web-book-archiver.exe" --version; "código: $LASTEXITCODE"
+          Select-String -Path prev.log -Pattern 'python312|Error|error 1|Return value 3' | Select-Object -First 30
+      - name: Instalar el MSI nuevo
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem inst\*.msi)[0].FullName
+          $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'new.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content new.log -Tail 60; exit 1 }
+          $dir = 'C:\Program Files\Web Book Archiver'
+          $src = (Resolve-Path 'win\dist\web-book-archiver').Path
+          $want = Get-ChildItem -Recurse -File $src | ForEach-Object { $_.FullName.Substring($src.Length) }
+          $have = Get-ChildItem -Recurse -File $dir | ForEach-Object { $_.FullName.Substring($dir.Length) }
+          $missing = $want | Where-Object { $have -notcontains $_ }
+          Write-Host "ficheros esperados: $($want.Count), instalados: $($have.Count), faltan: $($missing.Count)"
+          if ($missing.Count -gt 0) {
+            $missing | Select-Object -First 80 | ForEach-Object { Write-Host "  falta: $_" }
+            Select-String -Path new.log -Pattern 'web-book-archiver-gui.exe|RemoveExistingProducts|Disallowing|Won.t Overwrite' | Select-Object -First 60 | ForEach-Object { Write-Host $_.Line }
+            exit 1
+          }
+      - name: Arrancar el programa instalado
+        shell: pwsh
+        run: |
+          $dir = "C:\Program Files\Web Book Archiver"
+          & "$dir\web-book-archiver.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Start-Process python -ArgumentList '-m','http.server','8768','-d','tests/fixtures/site'
+          Start-Sleep 2
+          & "$dir\web-book-archiver.exe" http://127.0.0.1:8768/ -o "$env:TEMP\mi" -d 0 --engine static
+          if (!(Test-Path "$env:TEMP\mi\127_0_0_1_8768.pdf")) { exit 1 }
+          $env:WBA_UI_SMOKE = "$PWD\gui-msi.txt"; $env:WBA_UI_SMOKE_URL = 'http://127.0.0.1:8768/'; $env:WBA_UI_SMOKE_OUT = "$env:TEMP\mg"
+          $p = Start-Process "$dir\web-book-archiver-gui.exe" -PassThru
+          if (!$p.WaitForExit(240000)) { $p.Kill(); exit 1 }
+          Get-Content gui-msi.txt
+          if (!(Select-String -Quiet -Path gui-msi.txt -Pattern 'gui exit=0')) { exit 1 }
+      - name: Instalación limpia (sin versión anterior) y arranque de la ventana
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem inst\*.msi)[0].FullName
+          $p = Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn' -Wait -PassThru
+          "desinstalación: $($p.ExitCode)"
+          $dir = "C:\Program Files\Web Book Archiver"
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'clean.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content clean.log -Tail 60; exit 1 }
+          "ficheros instalados: $((Get-ChildItem -Recurse -File $dir).Count)"
+          & "$dir\web-book-archiver.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Como el acceso directo del menú Inicio: la ventana sin consola, desde su carpeta.
+          $env:WBA_UI_SMOKE = "$PWD\gui-clean.txt"; $env:WBA_UI_SMOKE_URL = 'http://127.0.0.1:8768/'; $env:WBA_UI_SMOKE_OUT = "$env:TEMP\mc"
+          Start-Process python -ArgumentList '-m','http.server','8768','-d','tests/fixtures/site'
+          Start-Sleep 2
+          $p = Start-Process "$dir\web-book-archiver-gui.exe" -WorkingDirectory $dir -PassThru
+          if (!$p.WaitForExit(240000)) { $p.Kill(); exit 1 }
+          Get-Content gui-clean.txt
+          if (!(Select-String -Quiet -Path gui-clean.txt -Pattern 'gui exit=0')) { exit 1 }
+
   release:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
-    needs: [linux, msi]
+    needs: [linux, msi, msi-install]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

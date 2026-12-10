@@ -13,8 +13,9 @@ from . import __app_name__, __version__
 from .builders import build_epub, build_pdf
 from .graph import build_graph_files
 from .crawler import UniversalDomainCrawler
-from .runtime_env import configure_fonts, restore_child_library_path
+from .runtime_env import configure_browsers, configure_fonts, restore_child_library_path
 from .urls import ensure_scheme, slugify
+from .volumes import split_volumes, volume_stem, volume_title
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -99,11 +100,23 @@ def build_parser() -> argparse.ArgumentParser:
              "visor HTML, JSON, GraphML y .zip con los archivos multimedia), both (epub+pdf) "
              "o all (los tres). Por defecto: both",
     )
+    parser.add_argument("--order", "--orden", dest="order", choices=["index", "indice", "crawl", "rastreo"],
+                        default="index",
+                        help="index: primero se hace un índice de URLs (sitemap y enlaces), se ordena por "
+                             "ruta y se leen las páginas en ese orden (capítulos correlativos); crawl: "
+                             "en el orden en que se encuentran los enlaces (index)")
+    parser.add_argument("--volume-mb", "--fasciculo-mb", dest="volume_mb", type=_non_negative_float, default=500,
+                        help="Partir EPUB y PDF en fascículos de como mucho estos MB (aprox.), sin cortar "
+                             "capítulos; 0 = un solo libro (500)")
+    parser.add_argument("--volume-chapters", "--fasciculo-capitulos", dest="volume_chapters",
+                        type=_non_negative_int, default=0,
+                        help="Máximo de capítulos (páginas web) por fascículo; 0 = sin límite (0)")
     parser.add_argument("--title", default=None, help="Título personalizado para el libro")
     parser.add_argument("--author", default="Web Book Archiver", help="Autor que figurará en los metadatos del EPUB")
-    parser.add_argument("--engine", choices=["auto", "browser", "static"], default="auto",
-                        help="Motor de descarga: browser (Chromium, ejecuta JS), static (sin JS) "
-                             "o auto (Chromium si está disponible) (auto)")
+    parser.add_argument("--engine", choices=["auto", "browser", "firefox", "static"], default="auto",
+                        help="Motor de descarga: browser (Chromium; si no está, Edge/Chrome o Firefox "
+                             "del sistema; ejecuta JS), firefox (Firefox instalado), static (sin JS) "
+                             "o auto (navegador si hay alguno, si no estático) (auto)")
     parser.add_argument("--browser-path", default=os.environ.get("WBA_BROWSER_PATH"),
                         help="Ruta a un ejecutable de Chromium/Chrome ya instalado (o variable WBA_BROWSER_PATH)")
     parser.add_argument("--ignore-robots", action="store_true", help="No respetar robots.txt (úsalo solo con permiso)")
@@ -142,6 +155,7 @@ def _configure_stdout() -> None:
 def main(argv: list[str] | None = None) -> int:
     _configure_stdout()
     configure_fonts()
+    configure_browsers()
     restore_child_library_path()
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -200,6 +214,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_media_mb=args.max_media_mb or None,
                 ignore_https_errors=args.insecure,
                 stop_file=args.stop_file,
+                order="crawl" if args.order in ("crawl", "rastreo") else "index",
             )
             pages = crawler.crawl()
         except (RuntimeError, ValueError) as exc:
@@ -219,22 +234,40 @@ def main(argv: list[str] | None = None) -> int:
 
     formats = args.format if isinstance(args.format, set) else _parse_formats(args.format)
 
-    if "epub" in formats:
-        try:
-            epub_file = build_epub(pages, book_title, out_dir / f"{safe_base}.epub",
-                                   author=args.author, media_dir=out_dir / "media")
-            out(f"[OK] EPUB generado: {epub_file}")
-        except Exception as exc:
-            out(f"[!] Error generando EPUB: {exc}")
-            status = EXIT_ERROR
-
-    if "pdf" in formats:
-        try:
-            pdf_file = build_pdf(pages, book_title, out_dir, out_dir / f"{safe_base}.pdf")
-            out(f"[OK] PDF generado: {pdf_file}")
-        except Exception as exc:
-            out(f"[!] Error generando PDF con WeasyPrint: {exc}")
-            status = EXIT_ERROR
+    volumes = split_volumes(pages, out_dir / "media", args.volume_mb, args.volume_chapters) \
+        if ("epub" in formats or "pdf" in formats) else [pages]
+    total = len(volumes)
+    if total > 1:
+        out(f"[i] El archivo se reparte en {total} fascículos "
+            f"(máx. {args.volume_mb:g} MB{f' y {args.volume_chapters} capítulos' if args.volume_chapters else ''} cada uno).")
+    for ext in ("epub", "pdf"):
+        if ext in formats:  # fascículos de una ejecución anterior que ya no corresponden
+            for old in out_dir.glob(f"{safe_base}_fasciculo_*.{ext}"):
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+    first = 1
+    for n, vol in enumerate(volumes, start=1):
+        last = first + len(vol) - 1
+        title = volume_title(book_title, n, total, first, last)
+        stem = volume_stem(safe_base, n, total)
+        if "epub" in formats:
+            try:
+                epub_file = build_epub(vol, title, out_dir / f"{stem}.epub",
+                                       author=args.author, media_dir=out_dir / "media")
+                out(f"[OK] EPUB generado: {epub_file}")
+            except Exception as exc:
+                out(f"[!] Error generando EPUB{f' (fascículo {n})' if total > 1 else ''}: {exc}")
+                status = EXIT_ERROR
+        if "pdf" in formats:
+            try:
+                pdf_file = build_pdf(vol, title, out_dir, out_dir / f"{stem}.pdf")
+                out(f"[OK] PDF generado: {pdf_file}")
+            except Exception as exc:
+                out(f"[!] Error generando PDF con WeasyPrint{f' (fascículo {n})' if total > 1 else ''}: {exc}")
+                status = EXIT_ERROR
+        first = last + 1
 
     if "graph" in formats:
         try:
