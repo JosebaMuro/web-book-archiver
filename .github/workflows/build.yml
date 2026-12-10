@@ -222,6 +222,27 @@ jobs:
           if (!$p.WaitForExit(240000)) { $p.Kill(); exit 1 }
           Get-Content gui-msi.txt
           if (!(Select-String -Quiet -Path gui-msi.txt -Pattern 'gui exit=0')) { exit 1 }
+      - name: Instalación limpia (sin versión anterior) y arranque de la ventana
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem inst\*.msi)[0].FullName
+          $p = Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn' -Wait -PassThru
+          "desinstalación: $($p.ExitCode)"
+          $dir = "C:\Program Files\Web Book Archiver"
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'clean.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content clean.log -Tail 60; exit 1 }
+          "ficheros instalados: $((Get-ChildItem -Recurse -File $dir).Count)"
+          & "$dir\web-book-archiver.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Como el acceso directo del menú Inicio: la ventana sin consola, desde su carpeta.
+          $env:WBA_UI_SMOKE = "$PWD\gui-clean.txt"; $env:WBA_UI_SMOKE_URL = 'http://127.0.0.1:8768/'; $env:WBA_UI_SMOKE_OUT = "$env:TEMP\mc"
+          Start-Process python -ArgumentList '-m','http.server','8768','-d','tests/fixtures/site'
+          Start-Sleep 2
+          $p = Start-Process "$dir\web-book-archiver-gui.exe" -WorkingDirectory $dir -PassThru
+          if (!$p.WaitForExit(240000)) { $p.Kill(); exit 1 }
+          Get-Content gui-clean.txt
+          if (!(Select-String -Quiet -Path gui-clean.txt -Pattern 'gui exit=0')) { exit 1 }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
