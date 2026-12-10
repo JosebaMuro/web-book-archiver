@@ -30,21 +30,20 @@ necesarias: **no hace falta instalar Python**.
 
 | Sistema | Paquete | Cómo instalar |
 |---|---|---|
-| Windows 10/11 (64 bits) | `web-book-archiver-1.6.0-win64.msi` | Doble clic y seguir el asistente. Después abre «Web Book Archiver (consola)» desde el menú Inicio. |
-| Windows (portable) | `web-book-archiver-1.6.0-win64.exe` | Un solo fichero, sin instalación: se ejecuta desde una consola (`cmd` o PowerShell). |
-| Windows (portable, carpeta) | `web-book-archiver-1.6.0-win64-portable.zip` | Descomprimir y ejecutar `web-book-archiver.exe` desde una consola. Arranca más rápido que el `.exe` único. |
-| Debian / Ubuntu / Mint | `web-book-archiver_1.6.0_amd64.deb` | `sudo apt install ./web-book-archiver_1.6.0_amd64.deb` |
-| Cualquier Linux (AppImage) | `web-book-archiver-1.6.0-x86_64.AppImage` | `chmod +x` y ejecutar. No instala nada. |
-| Cualquier Linux (instalador) | `web-book-archiver-1.6.0-linux-x86_64.run` | `sh web-book-archiver-1.6.0-linux-x86_64.run` |
-| Desde el código fuente | `web-book-archiver-1.6.0-src.zip` | Ver apartado 2.3. |
+| Windows 10/11 (64 bits) | `web-book-archiver-1.7.1-win64.msi` | Doble clic y seguir el asistente. Crea en el menú Inicio y en el escritorio el acceso «Web Book Archiver», que abre la ventana. |
+| Windows (portable) | `web-book-archiver-1.7.1-win64.exe` | Un solo fichero, sin instalación: doble clic abre la ventana; desde una consola funciona como línea de comandos. |
+| Windows (portable, carpeta) | `web-book-archiver-1.7.1-win64-portable.zip` | Descomprimir y abrir `web-book-archiver-gui.exe` (ventana). `web-book-archiver.exe` es la versión de consola. Arranca más rápido que el `.exe` único. |
+| Debian / Ubuntu / Mint | `web-book-archiver_1.7.1_amd64.deb` | `sudo apt install ./web-book-archiver_1.7.1_amd64.deb`. Aparece en el menú de aplicaciones. |
+| Cualquier Linux (AppImage) | `web-book-archiver-1.7.1-x86_64.AppImage` | `chmod +x` y doble clic (abre la ventana). No instala nada. |
+| Cualquier Linux (instalador) | `web-book-archiver-1.7.1-linux-x86_64.run` | `sh web-book-archiver-1.7.1-linux-x86_64.run`. Añade los accesos al menú de aplicaciones. |
+| Desde el código fuente | `web-book-archiver-src.zip` | Ver apartado 2.3. |
 
 Los paquetes Linux funcionan en distribuciones con glibc 2.35 o superior
 (Ubuntu 22.04+, Debian 12+, Fedora 36+, Linux Mint 21+…).
 
-> **Windows y el `.exe`**: es un programa de consola. Si haces doble clic se abre y se
-> cierra enseguida; ábrelo desde `cmd`/PowerShell, o usa el acceso «Web Book Archiver
-> (consola)» que crea el `.msi`. Al no estar firmado digitalmente, SmartScreen puede
-> avisar la primera vez («Más información» → «Ejecutar de todas formas»).
+> **Windows**: al no estar firmado digitalmente, SmartScreen puede avisar la primera vez
+> («Más información» → «Ejecutar de todas formas»). El `.msi` también crea «Web Book
+> Archiver (terminal)» y «Web Book Archiver (consola)» en el menú Inicio.
 
 ### 2.1 Primer uso: descargar el navegador (recomendado)
 
@@ -75,7 +74,7 @@ Requiere **Python 3.10 o superior**.
 **Linux / macOS**
 
 ```bash
-unzip web-book-archiver-1.6.0-src.zip && cd web-book-archiver-1.6.0
+unzip web-book-archiver-src.zip && cd web-book-archiver-1.7.1
 ./scripts/install.sh
 source .venv/bin/activate
 python main.py https://ejemplo.com
@@ -96,12 +95,51 @@ Para generar PDF desde el código fuente, WeasyPrint necesita la librería Pango
 - macOS: `brew install pango`
 - Windows: instalar MSYS2 y `pacman -S mingw-w64-x86_64-pango` (los paquetes `.exe`/`.msi` ya lo incluyen).
 
+La ventana usa Tkinter, que viene con Python en Windows y macOS; en Debian/Ubuntu
+instala `sudo apt install python3-tk`. La interfaz de terminal usa `textual` (ya está en
+`requirements.txt`).
+
 En este manual se usa el nombre `web-book-archiver`. Si trabajas con el código fuente,
 sustitúyelo por `python main.py`.
 
 ---
 
-## 3. Uso básico
+## 3. Las tres formas de usarlo: ventana, terminal y línea de comandos
+
+Desde la versión 1.7.1 el programa de escritorio tiene tres interfaces. Todas hacen lo
+mismo y guardan los mismos ficheros:
+
+| Interfaz | Cómo se abre | Para quién |
+|---|---|---|
+| **Ventana (GUI)** | Acceso «Web Book Archiver» del menú Inicio / escritorio / menú de aplicaciones, doble clic en el `.exe` o el AppImage, o `web-book-archiver --gui` | La forma más cómoda. |
+| **Terminal (TUI)** | Acceso «Web Book Archiver (terminal)» o `web-book-archiver --tui` | Servidores por SSH o quien prefiera el teclado. |
+| **Línea de comandos (CLI)** | `web-book-archiver https://ejemplo.com …` | Scripts y automatización (apartados 4 a 6). |
+
+### 3.1 Ventana
+
+1. Escribe la **dirección web** y pulsa **Archivar** (o Intro).
+2. **Guardar en** es la carpeta base (por defecto `Documentos/Web Book Archiver`). Dentro se
+   crea una subcarpeta por sitio, por ejemplo `ejemplo_com/`, así cada web se puede reanudar.
+3. **Alcance**: páginas máximas, profundidad, «Todo el dominio», prefijo de ruta, pausa y subdominios.
+4. **Resultado y motor**: EPUB, PDF y grafo de conocimiento; motor auto, Chromium o estático;
+   sin audio/vídeo; empezar de cero; aceptar certificados no válidos.
+5. El registro de abajo muestra cada página. **Detener** termina la página en curso, guarda el
+   progreso y encuaderna lo descargado; si se pulsa otra vez («Forzar cierre») corta al momento.
+6. **Abrir carpeta** abre la carpeta con los libros.
+
+Menús: *Archivo › Regenerar libros de la carpeta…* (como `--rebuild`), *Herramientas ›
+Instalar Chromium* (como `--install-browser`) y *Ayuda › Manual de usuario (PDF)*.
+
+### 3.2 Terminal
+
+Los mismos campos en una pantalla de texto. Se navega con Tab / Mayús+Tab, Espacio marca
+casillas e Intro en la dirección empieza. Atajos: **Ctrl+R** archivar, **Ctrl+S** detener
+(dos veces fuerza el cierre), **Ctrl+O** abrir la carpeta y **Ctrl+Q** salir. También
+funciona con el ratón.
+
+---
+
+## 4. Uso básico (línea de comandos)
 
 ```bash
 web-book-archiver https://ejemplo.com
@@ -132,7 +170,7 @@ Mientras trabaja, el programa muestra una línea por página:
 
 ---
 
-## 4. Opciones disponibles
+## 5. Opciones disponibles
 
 | Parámetro | Descripción | Valor por defecto |
 |---|---|---|
@@ -179,7 +217,7 @@ unidos por sus relaciones (enlaces, «contiene», «menciona», «incluye»…):
 
 ---
 
-## 5. Ejemplos prácticos
+## 6. Ejemplos prácticos
 
 **1. Archivar solo la sección de documentación de una web**
 
@@ -238,7 +276,7 @@ web-book-archiver https://ejemplo.com --browser-path "C:\Program Files\Google\Ch
 
 ---
 
-## 6. Solución de problemas
+## 7. Solución de problemas
 
 | Síntoma | Causa y solución |
 |---|---|
@@ -262,15 +300,15 @@ web-book-archiver https://ejemplo.com --browser-path "C:\Program Files\Google\Ch
 
 ---
 
-## 7. Android (app nativa)
+## 8. Android (app nativa)
 
 Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.6.0-android.apk`
 (carpeta `paquetes/`). Hace lo mismo que la versión de escritorio, con una pantalla
 táctil en lugar de la línea de comandos. Desde la 1.2.0 incluye además **inteligencia
-artificial propia** (ver 7.6) y desde la 1.3.0 un **navegador integrado mejorado** con
-inicio de sesión en tus cuentas (ver 7.7). La 1.4.0 deja **FreeLLMAPI como API
+artificial propia** (ver 8.6) y desde la 1.3.0 un **navegador integrado mejorado** con
+inicio de sesión en tus cuentas (ver 8.7). La 1.4.0 deja **FreeLLMAPI como API
 predeterminada para leer y comprender** los libros, con los modelos ordenados por
-razonamiento (ver 7.6, «Lectura y comprensión»). La 1.5.0 **limpia mejor el texto**: los
+razonamiento (ver 8.6, «Lectura y comprensión»). La 1.5.0 **limpia mejor el texto**: los
 documentos ya no tienen párrafos vacíos, espacios dobles ni espacios antes de comas o
 puntos; recupera el texto escrito sin párrafos (foros y blogs antiguos) y la IA recibe
 el texto ordenado por secciones, con listas, tablas y pies de imagen. La 1.6.0 (también
@@ -283,7 +321,7 @@ capítulo empieza en una página nueva.
 (viene de serie y se actualiza desde Google Play). El APK pesa unos 17 MB (el motor de
 IA va dentro; los modelos se descargan aparte, solo si se usan).
 
-### 7.1 Instalar
+### 8.1 Instalar
 
 1. Copia el `.apk` al móvil (cable, correo, Drive…) o descárgalo directamente en él.
 2. Ábrelo desde el gestor de archivos. Android pedirá permiso para «instalar apps de
@@ -296,7 +334,7 @@ IA va dentro; los modelos se descargan aparte, solo si se usan).
 Para actualizar a una versión futura basta con instalar el nuevo APK encima: se
 conservan los libros y el progreso (siempre que esté firmado con la misma clave).
 
-### 7.2 Uso
+### 8.2 Uso
 
 1. Escribe la dirección de la web (o, en el navegador del móvil, pulsa **Compartir ›
    Web Book Archiver** en la página que quieras: la dirección se rellena sola).
@@ -343,7 +381,7 @@ Opciones de la lista:
 | Guardar una copia en Descargas | (solo Android 10+) copia los libros a `Descargas/WebBookArchiver` |
 | Añadir un resumen con IA a cada capítulo | pone al principio de cada capítulo un resumen de 2-4 frases (necesita la IA configurada, ver 7.6) |
 
-### 7.3 Dónde quedan los libros
+### 8.3 Dónde quedan los libros
 
 - En **Descargas/WebBookArchiver** (Android 10 o superior, si la opción está marcada).
 - Siempre, dentro de la app. En «Libros generados» cada fichero tiene los botones
@@ -354,7 +392,7 @@ Opciones de la lista:
 Para abrir el EPUB hace falta un lector (Google Play Libros, ReadEra, Moon+ Reader,
 Lithium…). El PDF lo abre cualquier visor de PDF.
 
-### 7.4 Diferencias con la versión de escritorio
+### 8.4 Diferencias con la versión de escritorio
 
 - El PDF lo genera el motor de impresión de Android: tamaño A4, texto seleccionable e
   índice con enlaces, pero sin el «Página X de Y» al pie que pone WeasyPrint.
@@ -363,11 +401,11 @@ Lithium…). El PDF lo abre cualquier visor de PDF.
   nuevo nada y se vuelven a generar los libros.
 - Las carpetas de trabajo de una versión y otra no son intercambiables.
 
-### 7.5 Problemas frecuentes en Android
+### 8.5 Problemas frecuentes en Android
 
 | Síntoma | Solución |
 |---|---|
-| «No hay ninguna app instalada para abrir EPUB» | Instala un lector de EPUB (ver 7.3). |
+| «No hay ninguna app instalada para abrir EPUB» | Instala un lector de EPUB (ver 8.3). |
 | Se para al bloquear el móvil | Ajustes › Aplicaciones › Web Book Archiver › Batería › «Sin restricciones». Algunas marcas (Xiaomi, Huawei, Samsung) cierran apps en segundo plano de forma agresiva. |
 | Webs con JavaScript salen vacías | Usa el motor **Navegador** y actualiza «Android System WebView» en Google Play. |
 | «certificado HTTPS no válido» | Marca «Ignorar errores de certificado HTTPS» solo si confías en la web. |
@@ -376,7 +414,7 @@ Lithium…). El PDF lo abre cualquier visor de PDF.
 También sigue siendo posible generar el libro en el ordenador y copiar el EPUB al
 móvil.
 
-### 7.6 Inteligencia artificial (modelo local y API tipo FreeLLMAPI)
+### 8.6 Inteligencia artificial (modelo local y API tipo FreeLLMAPI)
 
 Menú **⋮ › Inteligencia artificial**. La app puede funcionar de forma **autónoma**: el
 modelo de lenguaje se ejecuta en el propio móvil, sin Internet ni cuentas. Además
@@ -487,7 +525,7 @@ para entrenar).
 - **Razonamiento**: Gemma 4 piensa antes de responder con un tope de tokens; en «Probar» se
   muestra un extracto de ese razonamiento.
 
-### 7.7 Navegador integrado: webs difíciles y webs con cuenta (1.3.0)
+### 8.7 Navegador integrado: webs difíciles y webs con cuenta (1.3.0)
 
 Sección **Navegador** de la pantalla principal:
 

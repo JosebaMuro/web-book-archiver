@@ -136,6 +136,7 @@ class UniversalDomainCrawler:
         respect_robots: bool = True,
         max_media_mb: float | None = 200,
         ignore_https_errors: bool = False,
+        stop_file: str | os.PathLike | None = None,
     ):
         if engine not in ("auto", "browser", "static"):
             raise ValueError(f"motor desconocido: {engine}")
@@ -172,6 +173,7 @@ class UniversalDomainCrawler:
         self.respect_robots = respect_robots
         self.max_media_bytes = int(max_media_mb * 1024 * 1024) if max_media_mb else None
         self.ignore_https_errors = ignore_https_errors
+        self.stop_file = Path(stop_file) if stop_file else None
 
         self.ad_cleaner = AdCleaner()
         self.visited: set[str] = set()
@@ -429,6 +431,10 @@ class UniversalDomainCrawler:
         max_attempts = sys.maxsize if self.unlimited_pages else self.max_pages * 10
         try:
             while self.queue and len(self.pages) < self.max_pages and attempts < max_attempts:
+                if self.stop_file is not None and self.stop_file.exists():
+                    self.interrupted = True
+                    self.log("[!] Detenido por el usuario. Se guarda el progreso.")
+                    break
                 current_url, depth = self.queue.popleft()
                 if current_url in self.visited:
                     continue

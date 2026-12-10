@@ -15,6 +15,7 @@
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLDIR" Name="Web Book Archiver" />
       </Directory>
+      <Directory Id="DesktopFolder" Name="Desktop" />
       <Directory Id="ProgramMenuFolder">
         <Directory Id="AppMenuFolder" Name="Web Book Archiver" />
       </Directory>
@@ -35,6 +36,14 @@
 
     <DirectoryRef Id="AppMenuFolder">
       <Component Id="MenuShortcuts" Guid="2E7B6C1D-4F3A-4E58-8C11-9A0B7D5E3F22" Win64="yes">
+        <Shortcut Id="GuiShortcut" Name="Web Book Archiver"
+                  Description="Archiva sitios web en EPUB y PDF (ventana)"
+                  Target="[INSTALLDIR]web-book-archiver-gui.exe"
+                  WorkingDirectory="INSTALLDIR" Icon="AppIcon" />
+        <Shortcut Id="TuiShortcut" Name="Web Book Archiver (terminal)"
+                  Description="Interfaz de terminal a pantalla completa"
+                  Target="[INSTALLDIR]web-book-archiver.exe" Arguments="--tui"
+                  WorkingDirectory="INSTALLDIR" Icon="AppIcon" />
         <Shortcut Id="ConsoleShortcut" Name="Web Book Archiver (consola)"
                   Description="Abre una consola lista para usar web-book-archiver"
                   Target="[SystemFolder]cmd.exe"
@@ -50,10 +59,21 @@
       </Component>
     </DirectoryRef>
 
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="6A3F1B2C-7D4E-4F80-9B1A-3C5D7E9F1A24" Win64="yes">
+        <Shortcut Id="DesktopGui" Name="Web Book Archiver"
+                  Target="[INSTALLDIR]web-book-archiver-gui.exe"
+                  WorkingDirectory="INSTALLDIR" Icon="AppIcon" />
+        <RegistryValue Root="HKCU" Key="Software\WebBookArchiver" Name="desktop"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
     <Feature Id="Main" Title="Web Book Archiver" Level="1">
       <ComponentGroupRef Id="AppFiles" />
       <ComponentRef Id="PathEnv" />
       <ComponentRef Id="MenuShortcuts" />
+      <ComponentRef Id="DesktopShortcut" />
     </Feature>
   </Product>
 </Wix>

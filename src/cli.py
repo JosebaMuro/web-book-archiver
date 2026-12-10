@@ -112,6 +112,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="No rastrear: regenerar EPUB/PDF a partir del crawl_state.json del directorio de salida")
     parser.add_argument("--install-browser", action="store_true",
                         help="Descargar Chromium para Playwright y salir")
+    parser.add_argument("--stop-file", default=None, help=argparse.SUPPRESS)  # lo usan la GUI y la TUI
+    parser.add_argument("--gui", action="store_true", help="Abrir la interfaz gráfica (ventana)")
+    parser.add_argument("--tui", action="store_true", help="Abrir la interfaz de terminal (menús a pantalla completa)")
     parser.add_argument("-q", "--quiet", action="store_true", help="Mostrar solo errores y resultados")
     parser.add_argument("-V", "--version", action="version", version=f"{__app_name__} {__version__}")
     return parser
@@ -150,6 +153,10 @@ def main(argv: list[str] | None = None) -> int:
     def out(msg: str) -> None:
         print(msg, flush=True)
 
+    if args.gui or args.tui:
+        from .launch import run_interface
+        return run_interface("gui" if args.gui else "tui")
+
     if args.install_browser:
         from .fetchers import install_browser
         return EXIT_OK if install_browser(out) else EXIT_ERROR
@@ -165,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         if not args.url:
             parser.print_usage(sys.stderr)
-            print("error: falta la URL inicial (o usa --rebuild / --install-browser)", file=sys.stderr)
+            print("error: falta la URL inicial (o usa --gui para la ventana, --tui para la interfaz de terminal, --rebuild o --install-browser)", file=sys.stderr)
             return EXIT_USAGE
         start_url = ensure_scheme(args.url)
         parsed = urlparse(start_url)
@@ -192,6 +199,7 @@ def main(argv: list[str] | None = None) -> int:
                 respect_robots=not args.ignore_robots,
                 max_media_mb=args.max_media_mb or None,
                 ignore_https_errors=args.insecure,
+                stop_file=args.stop_file,
             )
             pages = crawler.crawl()
         except (RuntimeError, ValueError) as exc:
