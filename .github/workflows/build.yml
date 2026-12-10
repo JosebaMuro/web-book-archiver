@@ -191,6 +191,12 @@ jobs:
           $msi = (Get-ChildItem prev\*.msi)[0].FullName
           $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'prev.log' -Wait -PassThru
           "instalación anterior: $($p.ExitCode)"
+          # Diagnóstico del fallo «Failed to load Python DLL» visto con la 1.7.1 instalada.
+          $dir = "C:\Program Files\Web Book Archiver"
+          "python312.dll presente: $(Test-Path "$dir\_internal\python312.dll")"
+          "ficheros instalados: $((Get-ChildItem -Recurse -File $dir).Count)"
+          & "$dir\web-book-archiver.exe" --version; "código: $LASTEXITCODE"
+          Select-String -Path prev.log -Pattern 'python312|Error|error 1|Return value 3' | Select-Object -First 30
       - name: Instalar el MSI nuevo
         shell: pwsh
         run: |
@@ -198,6 +204,8 @@ jobs:
           $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'new.log' -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content new.log -Tail 60; exit 1 }
           Get-ChildItem "C:\Program Files\Web Book Archiver" | Select-Object Name, Length
+          "ficheros instalados: $((Get-ChildItem -Recurse -File 'C:\Program Files\Web Book Archiver').Count)"
+          "ficheros en el MSI (carpeta de PyInstaller): $((Get-ChildItem -Recurse -File inst).Count)"
       - name: Arrancar el programa instalado
         shell: pwsh
         run: |
