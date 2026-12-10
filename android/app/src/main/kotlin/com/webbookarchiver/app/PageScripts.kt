@@ -69,12 +69,22 @@ internal object PageScripts {
       var e = all[i];
       var s = getComputedStyle(e);
       if (s.position !== 'fixed' && s.position !== 'sticky') continue;
+      if (s.display === 'none' || s.visibility === 'hidden') continue;
+      // Menús y cajones de navegación (p. ej. el menú lateral de Materialize): nunca
+      // se quitan, porque de sus enlaces sale el resto de páginas que se archivan.
       var key = (e.id || '') + ' ' + (typeof e.className === 'string' ? e.className : '');
+      var consent = CONSENT.test(key);
+      if (!consent && (e.tagName === 'NAV' || e.querySelectorAll('a[href]').length >= 10 ||
+          /\b(sidenav|sidebar|drawer|navbar|menu)\b/i.test(key))) continue;
       var r = e.getBoundingClientRect();
-      var big = r.width * r.height > vw * vh * 0.3;
+      // Solo cuenta la parte que se ve: un cajón escondido fuera de la pantalla no tapa nada.
+      var visW = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
+      var visH = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+      if (visW * visH < 4) continue;
+      var big = visW * visH > vw * vh * 0.3;
       var z = parseInt(s.zIndex, 10) || 0;
-      var text = (e.innerText || '').slice(0, 400);
-      if (CONSENT.test(key) || /cookies/i.test(text) && text.length < 1500 || (big && z >= 100 && text.length < 600)) {
+      var text = e.innerText || '';
+      if (consent || /cookies/i.test(text.slice(0, 600)) && text.length < 1500 || (big && z >= 100 && text.length < 600)) {
         e.parentNode && e.parentNode.removeChild(e); n++;
       }
     }

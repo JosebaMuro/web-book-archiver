@@ -87,4 +87,21 @@ class UrlsTest {
         assertEquals("mailto:a@b.c", Urls.join("https://e.com/p", "mailto:a@b.c"))
         assertEquals("https://e.com/x", Urls.join("https://e.com", "x"))
     }
+
+    @Test
+    fun versionedDocsPrefix() {
+        val cases = mapOf(
+            "https://docs.python.org/es/3.14/" to "/es/3.14",
+            "https://docs.python.org/pt-br/3.13/tutorial/index.html" to "/pt-br/3.13",
+            "https://docs.python.org/3/library/os.html" to "/3",
+            "https://x.readthedocs.io/en/latest/intro.html" to "/en/latest",
+            "https://ejemplo.com/v2/api" to "/v2",
+            "https://ejemplo.com/" to null,
+            "https://ejemplo.com/es/blog/" to null,
+            "https://ejemplo.com/2024/05/entrada" to null,
+            "https://ejemplo.com/docs/v2/api" to null,
+            "https://rsnstitchbank.org/stitch/couching-stitch" to null,
+        )
+        cases.forEach { (url, expected) -> assertEquals(expected, Urls.versionedDocsPrefix(url), url) }
+    }
 }

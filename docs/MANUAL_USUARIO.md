@@ -30,12 +30,12 @@ necesarias: **no hace falta instalar Python**.
 
 | Sistema | Paquete | Cómo instalar |
 |---|---|---|
-| Windows 10/11 (64 bits) | `web-book-archiver-1.7.2-win64.msi` | Doble clic y seguir el asistente. Crea en el menú Inicio y en el escritorio el acceso «Web Book Archiver», que abre la ventana. |
-| Windows (portable) | `web-book-archiver-1.7.2-win64.exe` | Un solo fichero, sin instalación: doble clic abre la ventana; desde una consola funciona como línea de comandos. |
-| Windows (portable, carpeta) | `web-book-archiver-1.7.2-win64-portable.zip` | Descomprimir y abrir `web-book-archiver-gui.exe` (ventana). `web-book-archiver.exe` es la versión de consola. Arranca más rápido que el `.exe` único. |
-| Debian / Ubuntu / Mint | `web-book-archiver_1.7.2_amd64.deb` | `sudo apt install ./web-book-archiver_1.7.2_amd64.deb`. Aparece en el menú de aplicaciones. |
-| Cualquier Linux (AppImage) | `web-book-archiver-1.7.2-x86_64.AppImage` | `chmod +x` y doble clic (abre la ventana). No instala nada. |
-| Cualquier Linux (instalador) | `web-book-archiver-1.7.2-linux-x86_64.run` | `sh web-book-archiver-1.7.2-linux-x86_64.run`. Añade los accesos al menú de aplicaciones. |
+| Windows 10/11 (64 bits) | `web-book-archiver-1.7.3-win64.msi` | Doble clic y seguir el asistente. Crea en el menú Inicio y en el escritorio el acceso «Web Book Archiver», que abre la ventana. |
+| Windows (portable) | `web-book-archiver-1.7.3-win64.exe` | Un solo fichero, sin instalación: doble clic abre la ventana; desde una consola funciona como línea de comandos. |
+| Windows (portable, carpeta) | `web-book-archiver-1.7.3-win64-portable.zip` | Descomprimir y abrir `web-book-archiver-gui.exe` (ventana). `web-book-archiver.exe` es la versión de consola. Arranca más rápido que el `.exe` único. |
+| Debian / Ubuntu / Mint | `web-book-archiver_1.7.3_amd64.deb` | `sudo apt install ./web-book-archiver_1.7.3_amd64.deb`. Aparece en el menú de aplicaciones. |
+| Cualquier Linux (AppImage) | `web-book-archiver-1.7.3-x86_64.AppImage` | `chmod +x` y doble clic (abre la ventana). No instala nada. |
+| Cualquier Linux (instalador) | `web-book-archiver-1.7.3-linux-x86_64.run` | `sh web-book-archiver-1.7.3-linux-x86_64.run`. Añade los accesos al menú de aplicaciones. |
 | Desde el código fuente | `web-book-archiver-src.zip` | Ver apartado 2.3. |
 
 Los paquetes Linux funcionan en distribuciones con glibc 2.35 o superior
@@ -82,7 +82,7 @@ Requiere **Python 3.10 o superior**.
 **Linux / macOS**
 
 ```bash
-unzip web-book-archiver-src.zip && cd web-book-archiver-1.7.2
+unzip web-book-archiver-src.zip && cd web-book-archiver-1.7.3
 ./scripts/install.sh
 source .venv/bin/activate
 python main.py https://ejemplo.com
@@ -210,7 +210,7 @@ Mientras trabaja, el programa muestra una línea por página:
 | `--todo-el-dominio`, `--whole-domain` | Recorre todo el dominio de la URL inicial, sin límite de páginas ni de profundidad (igual que `-n 0 --max-depth -1`). Los subdominios solo con `--subdomains`. | desactivado |
 | `-d`, `--delay` | Pausa en segundos entre páginas (evita saturar o ser bloqueado). | `0.8` |
 | `--timeout` | Tiempo máximo de espera por página, en milisegundos. | `25000` |
-| `--prefix` | Restringe el rastreo a una subruta (ej. `/docs/`). | sin restricción |
+| `--prefix` | Restringe el rastreo a una subruta (ej. `/docs/`). `--prefix /` recorre la web entera. | sin restricción, salvo en webs de documentación con versión en la ruta (ver nota) |
 | `--subdomains` | Permite rastrear subdominios del mismo dominio (`blog.`, `docs.`…). | desactivado |
 | `--no-av` | No descarga audio ni vídeo (solo guarda el enlace). | descarga activada |
 | `--max-media-mb` | Tamaño máximo por fichero multimedia, en MB (`0` = sin límite). | `200` |
@@ -227,6 +227,8 @@ Mientras trabaja, el programa muestra una línea por página:
 | `-q`, `--quiet` | Muestra solo errores y resultados finales. | — |
 | `-V`, `--version` | Muestra la versión. | — |
 | `-h`, `--help` | Muestra la ayuda. | — |
+
+**Nota sobre `--prefix`:** en webs de documentación con idioma o versión al principio de la ruta (`docs.python.org/es/3.14/`, `proyecto.readthedocs.io/en/latest/`…), cada página enlaza a todas las demás versiones e idiomas. Si no indicas `--prefix` (y no usas `--whole-domain`), se archiva solo la versión de la dirección inicial (`/es/3.14`) y el registro lo avisa. `--prefix /` desactiva este ajuste.
 
 **Motor `auto`**: usa Chromium si está instalado; si no, avisa y continúa con el motor
 estático.
@@ -331,7 +333,7 @@ web-book-archiver https://ejemplo.com --browser-path "C:\Program Files\Google\Ch
 
 ## 8. Android (app nativa)
 
-Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.6.0-android.apk`
+Desde la versión 1.1.0 hay una app Android propia: `web-book-archiver-1.7.3-android.apk`
 (carpeta `paquetes/`). Hace lo mismo que la versión de escritorio, con una pantalla
 táctil en lugar de la línea de comandos. Desde la 1.2.0 incluye además **inteligencia
 artificial propia** (ver 8.6) y desde la 1.3.0 un **navegador integrado mejorado** con
@@ -369,7 +371,10 @@ conservan los libros y el progreso (siempre que esté firmado con la misma clave
    Web Book Archiver** en la página que quieras: la dirección se rellena sola).
 2. Ajusta, si quieres, el título, el número máximo de páginas, la profundidad, el
    prefijo de ruta y la pausa entre páginas (mismo significado que `-n`, `-d`,
-   `--prefix` y `--delay` en la versión de escritorio).
+   `--prefix` y `--delay` en la versión de escritorio). Si la dirección es de una
+   documentación con idioma o versión en la ruta (por ejemplo
+   `docs.python.org/es/3.14/`) y dejas el prefijo vacío, solo se archiva esa versión
+   (`/es/3.14`); escribe `/` en el prefijo para recorrer todas.
 3. Elige el **motor**:
    - **Navegador** (recomendado): carga cada página en un navegador invisible, así que
      funciona con webs hechas con JavaScript (React, Vue…). Bloquea la publicidad.
@@ -562,7 +567,7 @@ Sección **Navegador** de la pantalla principal:
 |---|---|
 | **Navegar e iniciar sesión…** | Abre un navegador visible con la dirección escrita. Inicia sesión en tu cuenta (suscripción, foro, intranet, curso…), acepta lo que pida o resuelve tú un captcha. Pulsa **Archivar esta** y vuelve con la dirección puesta: el archivado usa esa misma sesión (mismas cookies y mismo agente de usuario). La sesión se guarda aunque cierres la app. |
 | Identificarse como | **Móvil** (por defecto), **Escritorio** (muchas webs dan más contenido o menos menús en la versión de ordenador) o **Personalizado** (escribe el User-Agent completo). Si inicias sesión, no lo cambies después: algunas webs atan la sesión al navegador. |
-| Cerrar avisos de cookies… | Pulsa «Rechazar» (o «Aceptar» si no hay otra opción) en los avisos de cookies, quita las capas que tapan la página y devuelve el scroll bloqueado. |
+| Cerrar avisos de cookies… | Pulsa «Rechazar» (o «Aceptar» si no hay otra opción) en los avisos de cookies, quita las capas que tapan la página y devuelve el scroll bloqueado. Los menús de navegación (aunque floten sobre la página) se dejan siempre, porque de sus enlaces salen las demás páginas. |
 | Desplegar contenido | Abre los bloques plegables, pulsa «Ver más / Cargar más» y sigue el scroll infinito (hasta 8 rondas). Más lento; desmárcalo en webs enormes. |
 | Permitir cookies de terceros | Algunos inicios de sesión (con Google, Microsoft, etc. dentro de otra web) no funcionan sin ellas. |
 | Espera extra (s) | Segundos adicionales tras cargar cada página, para webs que tardan en pintar el contenido. |

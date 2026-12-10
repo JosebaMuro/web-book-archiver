@@ -189,6 +189,36 @@ object Urls {
         return p.trimEnd('/')
     }
 
+    private val LANG_SEGMENT = Regex("^[a-z]{2}(?:[-_][a-z]{2,4})?$", RegexOption.IGNORE_CASE)
+    private val VERSION_SEGMENT = Regex(
+        "^(?:v?\\d{1,2}(?:\\.\\d+){0,3}(?:\\.x)?|latest|stable|dev|main|master|current|nightly)$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Prefijo de idioma/versión de una web de documentación, o null.
+     * docs.python.org/es/3.14/ o x.readthedocs.io/en/latest/ enlazan desde cada
+     * página a todas sus versiones e idiomas; sin prefijo el rastreo se dispersa.
+     * `/es/3.14/tutorial/` -> `/es/3.14`. Igual que versioned_docs_prefix (src/urls.py).
+     */
+    fun versionedDocsPrefix(url: String): String? {
+        val segments = parse(url).path.split('/').filter { it.isNotEmpty() }
+        val matched = mutableListOf<String>()
+        var hasVersion = false
+        for (seg in segments) {
+            if (VERSION_SEGMENT.matches(seg)) {
+                hasVersion = true
+            } else if (!(LANG_SEGMENT.matches(seg) && '.' !in seg && !hasVersion)) {
+                break
+            }
+            matched += seg
+            if (matched.size == 3) break
+        }
+        if (!hasVersion) return null
+        while (matched.isNotEmpty() && !VERSION_SEGMENT.matches(matched.last())) matched.removeAt(matched.size - 1)
+        return if (matched.isEmpty()) null else "/" + matched.joinToString("/")
+    }
+
     /** `/docs` acepta `/docs` y `/docs/...` pero no `/docsxyz`. */
     fun pathInPrefix(path: String, prefix: String): Boolean {
         if (prefix.isEmpty()) return true

@@ -107,6 +107,39 @@ def normalize_prefix(prefix: str | None) -> str:
     return prefix.rstrip("/") or ""
 
 
+_LANG_SEGMENT = re.compile(r"^[a-z]{2}(?:[-_][a-z]{2,4})?$", re.IGNORECASE)
+_VERSION_SEGMENT = re.compile(
+    r"^(?:v?\d{1,2}(?:\.\d+){0,3}(?:\.x)?|latest|stable|dev|main|master|current|nightly)$", re.IGNORECASE
+)
+
+
+def versioned_docs_prefix(url: str) -> str | None:
+    """Prefijo de idioma/versión de una web de documentación, o ``None``.
+
+    Webs como docs.python.org/es/3.14/ o x.readthedocs.io/en/latest/ enlazan desde
+    cada página a todas sus versiones e idiomas; sin prefijo el rastreo se
+    dispersa por ellas. ``/es/3.14/tutorial/`` -> ``/es/3.14``. Hace falta al menos
+    un segmento de versión (``/es/blog/`` o ``/2024/05/`` no cuentan).
+    """
+    segments = [s for s in urlparse(url).path.split("/") if s]
+    matched: list[str] = []
+    has_version = False
+    for seg in segments:
+        if _VERSION_SEGMENT.match(seg):
+            has_version = True
+        elif not (_LANG_SEGMENT.match(seg) and "." not in seg and not has_version):
+            break
+        matched.append(seg)
+        if len(matched) == 3:
+            break
+    if not has_version:
+        return None
+    # Se corta tras el último segmento de versión.
+    while matched and not _VERSION_SEGMENT.match(matched[-1]):
+        matched.pop()
+    return "/" + "/".join(matched) if matched else None
+
+
 def path_in_prefix(path: str, prefix: str) -> bool:
     """``/docs`` acepta ``/docs`` y ``/docs/...`` pero no ``/docsxyz``."""
     if not prefix:

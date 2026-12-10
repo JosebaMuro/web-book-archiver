@@ -14,7 +14,7 @@ from .builders import build_epub, build_pdf
 from .graph import build_graph_files
 from .crawler import UniversalDomainCrawler
 from .runtime_env import configure_browsers, configure_fonts, restore_child_library_path
-from .urls import ensure_scheme, slugify
+from .urls import ensure_scheme, slugify, versioned_docs_prefix
 from .volumes import split_volumes, volume_stem, volume_title
 
 EXIT_OK = 0
@@ -194,6 +194,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: URL no válida: {args.url}", file=sys.stderr)
             return EXIT_USAGE
 
+        prefix = args.prefix
+        if prefix is None and not args.whole_domain:
+            prefix = versioned_docs_prefix(start_url)
+            if prefix:
+                log(f"[i] Solo se archiva {prefix} (las demás versiones e idiomas de la web quedan fuera; "
+                    "usa --prefix / para recorrerlas todas)")
         out_dir.mkdir(parents=True, exist_ok=True)
         try:
             crawler = UniversalDomainCrawler(
@@ -203,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_depth=-1 if args.whole_domain else args.max_depth,
                 delay=args.delay,
                 timeout_ms=args.timeout,
-                path_prefix=args.prefix,
+                path_prefix=prefix,
                 allow_subdomains=args.subdomains,
                 download_av=not args.no_av,
                 resume=not args.no_resume,

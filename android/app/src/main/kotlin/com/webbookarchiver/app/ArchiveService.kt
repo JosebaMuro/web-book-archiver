@@ -158,6 +158,10 @@ class ArchiveService : Service() {
             val dir = File(archivesRoot(this), Urls.slugify(netloc + prefix))
             outDir = dir
             log("[i] Carpeta de trabajo: ${dir.absolutePath}")
+            if (req.autoPrefix && prefix.isNotEmpty()) {
+                log("[i] Solo se archiva $prefix: las demás versiones e idiomas de la web quedan fuera " +
+                    "(escribe «/» en «Prefijo de ruta» para recorrerlas todas)")
+            }
 
             val c = Crawler(req.options, dir, log = log, onProgress = { p ->
                 ArchiveJob.progress(p.pages, p.maxPages, p.queued, p.currentUrl, p.pending, p.visited)

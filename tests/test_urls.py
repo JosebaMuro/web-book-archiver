@@ -8,6 +8,7 @@ from src.urls import (
     root_domain,
     safe_filename,
     slugify,
+    versioned_docs_prefix,
 )
 
 
@@ -71,3 +72,19 @@ def test_safe_filename_is_stable_and_safe():
 def test_slugify():
     assert slugify("ejemplo.com:8080") == "ejemplo_com_8080"
     assert slugify("???") == "archivo_web"
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("https://docs.python.org/es/3.14/", "/es/3.14"),
+    ("https://docs.python.org/pt-br/3.13/tutorial/index.html", "/pt-br/3.13"),
+    ("https://docs.python.org/3/library/os.html", "/3"),
+    ("https://x.readthedocs.io/en/latest/intro.html", "/en/latest"),
+    ("https://ejemplo.com/v2/api", "/v2"),
+    ("https://ejemplo.com/", None),
+    ("https://ejemplo.com/es/blog/", None),
+    ("https://ejemplo.com/2024/05/entrada", None),
+    ("https://ejemplo.com/docs/v2/api", None),
+    ("https://rsnstitchbank.org/stitch/couching-stitch", None),
+])
+def test_versioned_docs_prefix(url, expected):
+    assert versioned_docs_prefix(url) == expected

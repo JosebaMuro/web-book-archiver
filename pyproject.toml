@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "web-book-archiver"
-version = "1.7.2"
+version = "1.7.3"
 description = "Rastrea webs (SSR/SPA), filtra publicidad y genera EPUB y PDF para lectura offline."
 readme = "README.md"
 requires-python = ">=3.10"
