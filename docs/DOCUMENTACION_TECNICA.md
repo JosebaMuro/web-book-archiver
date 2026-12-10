@@ -268,7 +268,10 @@ Playwright pone `PLAYWRIGHT_BROWSERS_PATH=0` (navegadores dentro del paquete); e
 falta el Chromium de Playwright, `BrowserFetcher` lanza Edge, Chrome, Chromium o Brave del
 sistema (`fetchers.find_system_browser`) con `executable_path`. Si tampoco hay, o con
 `--engine firefox`, `FirefoxFetcher` usa el Firefox instalado con Selenium (Playwright solo
-admite su Firefox parcheado): Selenium Manager descarga geckodriver a `~/.cache/selenium`;
+admite su Firefox parcheado) con el geckodriver incluido en el paquete
+(`tools/fetch_geckodriver.sh` lo deja en `packaging/geckodriver/` antes de PyInstaller; el CI
+exige que esté con `WBA_REQUIRE_GECKODRIVER=1`); desde el código fuente, Selenium Manager lo
+descarga a `~/.cache/selenium`;
 los medios se bajan con urllib y la publicidad se filtra en el HTML.
 
 **Chromium no se incluye** (≈ 150 MB por plataforma, y Playwright exige que coincida con su

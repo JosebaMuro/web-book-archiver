@@ -19,6 +19,12 @@ _sel = [d for d in collect_data_files("selenium") if not any(f"/{o}/" in d[0].re
 _is_sm = lambda d: os.path.basename(d[0]).startswith("selenium-manager") and not d[0].endswith((".json", ".txt"))
 datas += [d for d in _sel if not _is_sm(d)]
 sel_binaries = [d for d in _sel if _is_sm(d)]  # ejecutable: va como binario (conserva el permiso +x)
+# geckodriver para el motor Firefox: tools/fetch_geckodriver.sh lo deja en packaging/geckodriver/.
+_gd = os.path.join(SPECPATH, "geckodriver", "geckodriver.exe" if sys.platform.startswith("win") else "geckodriver")
+if os.path.isfile(_gd):
+    sel_binaries.append((_gd, "geckodriver"))
+elif os.environ.get("WBA_REQUIRE_GECKODRIVER") == "1":
+    raise SystemExit(f"falta {_gd}: ejecuta tools/fetch_geckodriver.sh")
 datas += [(os.path.join(SPECPATH, "icon.png"), ".")]  # icono de la ventana (--gui)
 datas += [(os.path.join(ROOT, "docs"), "docs"), (os.path.join(ROOT, "README.md"), ".")]
 datas += [(os.path.join(SPECPATH, "fonts"), "fonts")]

@@ -398,7 +398,8 @@ class UniversalDomainCrawler:
             self.log(f"[!] No se pudo iniciar Firefox ({first}).")
             ff.__exit__(None, None, None)
             return None
-        self.log(f"[i] Se usa Firefox del sistema ({ff.firefox_path}).")
+        how = "geckodriver incluido" if ff.geckodriver else "geckodriver de Selenium Manager"
+        self.log(f"[i] Se usa Firefox del sistema ({ff.firefox_path}; {how}).")
         return ff
 
     def _open_fetcher(self):

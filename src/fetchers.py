@@ -372,6 +372,15 @@ def firefox_candidates() -> list[str]:
     return [f for f in found if f] + ["/snap/bin/firefox", "/usr/lib/firefox/firefox"]
 
 
+def bundled_geckodriver() -> str | None:
+    """geckodriver incluido en los paquetes (carpeta geckodriver/ del ejecutable)."""
+    base = getattr(sys, "_MEIPASS", None)
+    if not base:
+        return None
+    exe = os.path.join(base, "geckodriver", "geckodriver.exe" if sys.platform.startswith("win") else "geckodriver")
+    return exe if os.path.isfile(exe) else None
+
+
 def find_firefox() -> str | None:
     for cand in firefox_candidates():
         if cand and os.path.isfile(cand):
@@ -395,6 +404,7 @@ class FirefoxFetcher:
         self.cleaner = cleaner or AdCleaner()
         self.static = StaticFetcher(timeout_ms, ignore_https_errors=ignore_https_errors)
         self._driver = None
+        self.geckodriver: str | None = None
         self.system_browser = self.firefox_path
 
     def __enter__(self) -> "FirefoxFetcher":
@@ -408,7 +418,11 @@ class FirefoxFetcher:
         opts.set_preference("media.autoplay.default", 5)
         if self.firefox_path:
             opts.binary_location = self.firefox_path
-        self._driver = webdriver.Firefox(options=opts)
+        from selenium.webdriver.firefox.service import Service
+
+        self.geckodriver = bundled_geckodriver()  # si no, Selenium Manager lo descarga
+        service = Service(executable_path=self.geckodriver) if self.geckodriver else Service()
+        self._driver = webdriver.Firefox(options=opts, service=service)
         self._driver.set_page_load_timeout(max(5, self.timeout_ms // 1000))
         self._driver.set_script_timeout(30)
         self._driver.set_window_size(1366, 900)
