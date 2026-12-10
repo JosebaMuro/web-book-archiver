@@ -2,7 +2,12 @@
 Type=Application
 Name=Web Book Archiver
 Comment=Archiva sitios web en EPUB y PDF
-Exec=web-book-archiver
+Exec=web-book-archiver --gui
 Icon=web-book-archiver
-Terminal=true
-Categories=Utility;
+Terminal=false
+Categories=Utility;Office;
+Actions=tui;
+
+[Desktop Action tui]
+Name=Interfaz de terminal
+Exec=web-book-archiver --tui

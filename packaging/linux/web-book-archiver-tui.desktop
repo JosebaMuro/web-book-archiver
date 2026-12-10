@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Web Book Archiver (terminal)
+Comment=Interfaz de terminal de Web Book Archiver
+Exec=web-book-archiver --tui
+Icon=web-book-archiver
+Terminal=true
+Categories=Utility;Office;

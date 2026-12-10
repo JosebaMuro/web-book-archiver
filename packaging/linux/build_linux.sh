@@ -27,6 +27,12 @@ echo "==> Versión $VERSION, salida en $OUT"
     || { tail -40 "$WORK/pyinstaller.log"; exit 1; }
 BIN_DIR="$WORK/dist/$APP"
 "$BIN_DIR/$APP" --version
+"$PY" - "$BIN_DIR" <<'CHECK'
+import pathlib, sys
+lib = pathlib.Path(sys.argv[1], "_internal")
+assert list(lib.rglob("libtk8*.so*")), "falta Tk (instala python3-tk): sin GUI"
+assert list(lib.rglob("textual")), "falta textual: sin TUI"
+CHECK
 tar -C "$WORK/dist" -czf "$OUT/${APP}-${VERSION}-linux-x86_64.tar.gz" "$APP"
 
 # 2) .deb -------------------------------------------------------------------
@@ -38,7 +44,7 @@ ln -s "/opt/$APP/$APP" "$DEB/usr/bin/$APP"
 cp "$ROOT/README.md" "$ROOT"/docs/*.md "$DEB/usr/share/doc/$APP/"
 cp "$ROOT"/docs/pdf/*.pdf "$DEB/usr/share/doc/$APP/"
 cp "$ROOT/packaging/icon.png" "$DEB/usr/share/icons/hicolor/256x256/apps/$APP.png"
-cp "$ROOT/packaging/linux/$APP.desktop" "$DEB/usr/share/applications/$APP.desktop"
+cp "$ROOT/packaging/linux/$APP.desktop" "$ROOT/packaging/linux/$APP-tui.desktop" "$DEB/usr/share/applications/"
 INSTALLED_KB="$(du -sk "$DEB" | cut -f1)"
 cat > "$DEB/DEBIAN/control" <<CTRL
 Package: $APP
@@ -48,7 +54,7 @@ Priority: optional
 Architecture: $ARCH_DEB
 Maintainer: Joseba <noreply@users.noreply.github.com>
 Installed-Size: $INSTALLED_KB
-Depends: libc6 (>= 2.35), fontconfig
+Depends: libc6 (>= 2.35), fontconfig, libx11-6, libxft2, libxss1
 Recommends: fonts-dejavu-core, libnss3, libnspr4, libatk1.0-0, libatk-bridge2.0-0, libcups2, libdrm2, libxkbcommon0, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libgbm1, libasound2 | libasound2t64
 Homepage: https://github.com/JosebaMuro
 Description: Archiva sitios web en EPUB y PDF para lectura offline
@@ -85,7 +91,7 @@ RUN="$WORK/run"
 mkdir -p "$RUN"
 cp -a "$BIN_DIR" "$RUN/$APP"
 cp "$ROOT/packaging/linux/run_installer.sh" "$RUN/install.sh"
-cp "$ROOT/packaging/icon.png" "$ROOT/packaging/linux/$APP.desktop" "$RUN/"
+cp "$ROOT/packaging/icon.png" "$ROOT/packaging/linux/$APP.desktop" "$ROOT/packaging/linux/$APP-tui.desktop" "$RUN/"
 chmod +x "$RUN/install.sh"
 makeself --nox11 --xz --tar-quietly "$RUN" "$OUT/${APP}-${VERSION}-linux-x86_64.run" \
     "Web Book Archiver $VERSION" ./install.sh >/dev/null

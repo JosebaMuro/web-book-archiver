@@ -201,6 +201,23 @@ extracción sin red.
 Códigos de salida: `0` correcto, `1` error, `2` sin contenido, `64` uso incorrecto.
 `--rebuild` regenera los libros desde `crawl_state.json` sin red.
 
+### 2.9 Interfaces gráfica y de terminal (`gui.py`, `tui.py`, `runner.py`, 1.7.1)
+
+- `main.py` decide la interfaz: con argumentos, la CLI (`--gui` y `--tui` abren las otras);
+  `web-book-archiver-gui.exe` (Windows, sin consola) siempre abre la ventana; sin argumentos,
+  si el `.exe` de consola se abrió con doble clic (`GetConsoleProcessList` ≤ 1, o ≤ 2 en el
+  `.exe` único) se oculta la consola (`FreeConsole`) y se abre la ventana; en Linux, sin
+  terminal (`stdin` no es tty) y con `DISPLAY`/`WAYLAND_DISPLAY`, también la ventana.
+- `gui.py` (Tkinter/ttk) y `tui.py` (Textual) solo arman las opciones (`runner.Options`) y
+  lanzan la propia CLI en **otro proceso** (`runner.CliRun`: `web-book-archiver.exe` junto al
+  lanzador, el mismo ejecutable en Linux y en el `.exe` único, `python -m src` desde el
+  código). La salida se lee línea a línea; en Windows con `CREATE_NO_WINDOW`.
+- **Detener**: la CLI acepta `--stop-file` (oculta); el rastreador mira si existe antes de
+  cada página, marca `interrupted`, guarda el estado y encuaderna lo obtenido, como con
+  Ctrl+C. Una segunda pulsación mata el proceso.
+- Salida por sitio: `<carpeta base>/<dominio>` (`runner.output_dir_for`), por defecto en
+  `Documentos/Web Book Archiver`.
+
 ## 3. Pruebas
 
 ```bash
@@ -226,14 +243,14 @@ Variable `WBA_BROWSER_PATH`: Chromium alternativo para las pruebas y la CLI.
 
 | Paquete | Cómo se construye | Probado en |
 |---|---|---|
-| `web-book-archiver-1.6.0-src.zip` | `git archive` | — |
-| `web-book-archiver_1.6.0_amd64.deb` | `packaging/linux/build_linux.sh` (PyInstaller + `dpkg-deb`) | Ubuntu 24.04 limpio: instalar, generar EPUB/PDF, desinstalar |
-| `web-book-archiver-1.6.0-x86_64.AppImage` | ídem (`appimagetool` + runtime type2) | Debian 12 mínimo (sin fuentes) |
-| `web-book-archiver-1.6.0-linux-x86_64.run` | ídem (`makeself`) | Fedora 40, usuario sin privilegios; desinstalación |
-| `web-book-archiver-1.6.0-linux-x86_64.tar.gz` | ídem | — |
-| `web-book-archiver-1.6.0-win64.exe` (un solo fichero) | PyInstaller bajo Wine (`packaging/windows/build_windows_wine.sh`) | Wine 9 |
-| `web-book-archiver-1.6.0-win64.msi` | `wixl` (msitools) sobre la carpeta de PyInstaller | Wine: instalación silenciosa, uso y desinstalación |
-| `web-book-archiver-1.6.0-win64-portable.zip` | carpeta de PyInstaller | Wine |
+| `web-book-archiver-src.zip` | `git archive` | — |
+| `web-book-archiver_1.7.1_amd64.deb` | `packaging/linux/build_linux.sh` (PyInstaller + `dpkg-deb`) | Ubuntu 24.04 limpio: instalar, generar EPUB/PDF, desinstalar |
+| `web-book-archiver-1.7.1-x86_64.AppImage` | ídem (`appimagetool` + runtime type2) | Debian 12 mínimo (sin fuentes) |
+| `web-book-archiver-1.7.1-linux-x86_64.run` | ídem (`makeself`) | Fedora 40, usuario sin privilegios; desinstalación |
+| `web-book-archiver-1.7.1-linux-x86_64.tar.gz` | ídem | — |
+| `web-book-archiver-1.7.1-win64.exe` (un solo fichero) | PyInstaller bajo Wine (`packaging/windows/build_windows_wine.sh`) | Wine 9 |
+| `web-book-archiver-1.7.1-win64.msi` | `wixl` (msitools) sobre la carpeta de PyInstaller | Wine: instalación silenciosa, uso y desinstalación |
+| `web-book-archiver-1.7.1-win64-portable.zip` | carpeta de PyInstaller | Wine |
 
 Los binarios Linux se compilan en Ubuntu 22.04, por lo que requieren **glibc ≥ 2.35**.
 Incluyen Python, todas las librerías, Pango/HarfBuzz/fontconfig y fuentes DejaVu
@@ -249,8 +266,17 @@ versión): se descarga una vez con `--install-browser` en `~/.cache/ms-playwrigh
 `%LOCALAPPDATA%\ms-playwright`. Sin él, el modo `auto` usa el motor estático.
 
 **MSI**: `wixl` no admite `<Environment>`, así que el instalador no modifica el `PATH`
-global. Registra el programa en `App Paths` y crea en el menú Inicio el acceso
-«Web Book Archiver (consola)», que abre `cmd` con la carpeta de instalación en el `PATH`.
+global. Registra el programa en `App Paths` y crea en el menú Inicio «Web Book Archiver»
+(`web-book-archiver-gui.exe`, también en el escritorio), «Web Book Archiver (terminal)»
+(`--tui`) y «Web Book Archiver (consola)», que abre `cmd` con la carpeta de instalación en
+el `PATH`.
+
+**GUI y TUI en los paquetes**: el spec de PyInstaller incluye `tkinter` (Tcl/Tk) y
+`textual`; en Windows la carpeta lleva dos ejecutables (`web-book-archiver.exe` de consola y
+`web-book-archiver-gui.exe` sin consola). En Linux hace falta `python3-tk` al compilar
+(`build_linux.sh` comprueba que `libtk8.6` y `textual` estén dentro) y los paquetes
+instalan dos lanzadores: `web-book-archiver.desktop` (ventana, con la acción «Interfaz de
+terminal») y `web-book-archiver-tui.desktop` (`Terminal=true`).
 
 ### 4.2 Reconstruir los paquetes
 
@@ -269,7 +295,7 @@ binarios, genera el MSI y, al crear una etiqueta `v1.6.0`, publica todo en una R
 
 ### 4.3 Android (APK)
 
-Hay una app nativa en Kotlin, `web-book-archiver-1.6.0-android.apk`. No reutiliza el
+Hay una app nativa en Kotlin, `web-book-archiver-1.7.1-android.apk`. No reutiliza el
 código Python: es una traducción a Kotlin del mismo diseño. Arquitectura, compilación y
 pruebas en el apartado 7.
 
