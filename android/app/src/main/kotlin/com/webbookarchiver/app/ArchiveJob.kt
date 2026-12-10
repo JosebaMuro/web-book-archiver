@@ -15,6 +15,8 @@ data class JobRequest(
     val makePdf: Boolean,
     /** Grafo de conocimiento (visor HTML, JSON, GraphML y .zip con los archivos multimedia). */
     val makeGraph: Boolean = false,
+    /** Fascículos de como mucho estos MB (aprox.) para EPUB y PDF; 0 = un solo libro. */
+    val volumeMb: Double = 500.0,
     val blockAds: Boolean,
     val ignoreHttpsErrors: Boolean,
     val copyToDownloads: Boolean,

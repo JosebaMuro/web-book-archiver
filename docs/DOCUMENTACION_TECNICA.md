@@ -178,6 +178,14 @@ extracción sin red.
   (`target-counter`) y pie «Página X de Y». `base_url` es la URI de la carpeta de salida con
   barra final, para resolver `media/…`.
 
+### 2.7.0 Fascículos (`volumes.py`, `Volumes.kt`, 1.7.2)
+
+`split_volumes` agrupa las páginas en orden, sin partir ninguna, hasta un tamaño estimado
+(`--volume-mb`, 500 por defecto: imágenes admitidas en EPUB, contadas una vez por fascículo,
+más 2 bytes por carácter de texto y 6 KB por capítulo, ×1,15) y un máximo de capítulos
+(`--volume-chapters`). Con más de un fascículo los ficheros son `<base>_fasciculo_NN.{epub,pdf}`
+y se borran los fascículos de ejecuciones anteriores. El grafo sigue siendo uno solo.
+
 ### 2.7.1 Grafo de conocimiento (`graph.py`, 1.7.0)
 
 - Nodos: `page` (una por página), `section` (encabezados h1-h3, máx. 15 por página),

@@ -64,6 +64,8 @@ class ArchiverTUI(App):
                 yield Label("Prefijo / pausa (s):")
                 yield Input(placeholder="/docs/", id="prefix")
                 yield Input("0.8", id="delay", classes="small", type="number")
+                yield Label(" Fascículos (MB):")
+                yield Input("500", id="volume", classes="small", type="number")
             with Horizontal(classes="row"):
                 yield Label("Formatos:")
                 yield Checkbox("EPUB", True, id="epub")
@@ -123,6 +125,7 @@ class ArchiverTUI(App):
         try:
             pages, depth = int(self._val("pages") or 25), int(self._val("depth") or 4)
             delay = float(self._val("delay") or 0.8)
+            volume = float(self._val("volume") or 500)
         except ValueError:
             self._status("[!] Revisa páginas, profundidad y pausa.")
             return None
@@ -132,7 +135,8 @@ class ArchiverTUI(App):
                        prefix=self._val("prefix"), delay=max(0.0, delay),
                        engine=engine if isinstance(engine, str) else "auto", formats=formats,
                        subdomains=self._chk("sub"), no_av=self._chk("noav"),
-                       restart=self._chk("restart"), insecure=self._chk("insecure"))
+                       restart=self._chk("restart"), insecure=self._chk("insecure"),
+                       volume_mb=max(0.0, volume))
 
     def _launch(self, args: list[str], status: str, stoppable: bool = True) -> None:
         if self.run_ and self.run_.running:

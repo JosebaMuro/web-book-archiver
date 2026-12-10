@@ -49,6 +49,7 @@ class ArchiverWindow:
         self.v_noav = tk.BooleanVar(value=False)
         self.v_restart = tk.BooleanVar(value=False)
         self.v_insecure = tk.BooleanVar(value=False)
+        self.v_volume = tk.DoubleVar(value=500)
         self.v_status = tk.StringVar(value="Escribe la dirección de una web y pulsa «Archivar».")
 
         self._build_menu()
@@ -137,6 +138,10 @@ class ArchiverWindow:
             row=1, column=1, columnspan=2, sticky="w", padx=PAD, pady=(PAD, 0))
         ttk.Checkbutton(outs, text="Aceptar certificados no válidos", variable=self.v_insecure).grid(
             row=1, column=3, columnspan=2, sticky="w", padx=PAD, pady=(PAD, 0))
+        ttk.Label(outs, text="Fascículos de máx. (MB, 0 = un solo libro):").grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(PAD, 0))
+        ttk.Spinbox(outs, from_=0, to=100000, increment=50, width=8, textvariable=self.v_volume).grid(
+            row=2, column=2, sticky="w", padx=PAD, pady=(PAD, 0))
 
         btns = ttk.Frame(frm)
         btns.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(PAD * 2, 0))
@@ -183,6 +188,7 @@ class ArchiverWindow:
             return None
         try:
             pages, depth, delay = int(self.v_pages.get()), int(self.v_depth.get()), float(self.v_delay.get())
+            volume = float(self.v_volume.get())
         except (tk.TclError, ValueError):
             messagebox.showwarning(__app_name__, "Revisa los números de páginas, profundidad y pausa.")
             return None
@@ -190,7 +196,8 @@ class ArchiverWindow:
                        max_pages=max(0, pages), max_depth=depth, whole_domain=self.v_whole.get(),
                        prefix=self.v_prefix.get(), delay=max(0.0, delay), engine=self.v_engine.get(),
                        formats=formats, subdomains=self.v_sub.get(), no_av=self.v_noav.get(),
-                       restart=self.v_restart.get(), insecure=self.v_insecure.get())
+                       restart=self.v_restart.get(), insecure=self.v_insecure.get(),
+                       volume_mb=max(0.0, volume))
 
     def _launch(self, args: list[str], status: str, stoppable: bool = True) -> None:
         if self.run and self.run.running:
@@ -220,7 +227,7 @@ class ArchiverWindow:
         self.last_output = Path(d)
         formats = ",".join(sorted({f for f, v in (("epub", self.v_epub), ("pdf", self.v_pdf),
                                                   ("graph", self.v_graph)) if v.get()} or {"epub", "pdf"}))
-        args = ["--rebuild", "-o", d, "--format", formats]
+        args = ["--rebuild", "-o", d, "--format", formats, "--volume-mb", f"{max(0.0, float(self.v_volume.get())):g}"]
         if self.v_title.get().strip():
             args += ["--title", self.v_title.get().strip()]
         self._launch(args, "Regenerando libros…", stoppable=False)

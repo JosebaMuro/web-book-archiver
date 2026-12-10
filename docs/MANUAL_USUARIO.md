@@ -138,6 +138,14 @@ mismo y guardan los mismos ficheros:
 Menús: *Archivo › Regenerar libros de la carpeta…* (como `--rebuild`), *Herramientas ›
 Instalar Chromium* (como `--install-browser`) y *Ayuda › Manual de usuario (PDF)*.
 
+### 3.1.1 Fascículos (archivos grandes)
+
+Si el archivo es muy grande, EPUB y PDF se reparten en **fascículos** de como mucho 500 MB
+(aproximado) sin cortar ningún capítulo: `ejemplo_com_fasciculo_01.pdf`,
+`ejemplo_com_fasciculo_02.pdf`… Cada uno lleva en el título «Fascículo N de M (capítulos
+X–Y)». El tamaño se cambia en «Fascículos de máx. (MB)» (0 = un solo libro) o con
+`--volume-mb 300`; `--volume-chapters 200` limita además los capítulos por fascículo.
+
 ### 3.2 Terminal
 
 Los mismos campos en una pantalla de texto. Se navega con Tab / Mayús+Tab, Espacio marca

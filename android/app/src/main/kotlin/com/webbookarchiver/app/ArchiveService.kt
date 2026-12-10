@@ -191,26 +191,42 @@ class ArchiveService : Service() {
                 val base = Urls.slugify(netloc)
                 val title = req.title?.takeIf { it.isNotBlank() } ?: "Archivo de $netloc"
                 log("[i] Encuadernando ${pages.size} páginas…")
-                if (req.makeEpub) {
-                    ArchiveJob.setStatus("Generando EPUB…")
-                    try {
-                        val epub = Books.buildEpub(pages, title, File(dir, "$base.epub"), mediaDir = c.mediaDir)
-                        log("[OK] EPUB generado: ${epub.name}")
-                        outputs += OutputFile(epub, "application/epub+zip", req.copyToDownloads && Downloads.copy(this, epub, "application/epub+zip"))
-                    } catch (e: Exception) {
-                        log("[!] Error generando el EPUB: ${e.message}")
-                    }
+                val volumes = if (req.makeEpub || req.makePdf)
+                    com.webbookarchiver.core.Volumes.split(pages, c.mediaDir, req.volumeMb) else listOf(pages)
+                val total = volumes.size
+                if (total > 1) log("[i] El archivo se reparte en $total fascículos (máx. ${req.volumeMb.toInt()} MB cada uno).")
+                for (ext in listOf("epub", "pdf")) {
+                    dir.listFiles { f -> f.name.startsWith("${base}_fasciculo_") && f.name.endsWith(".$ext") }?.forEach { it.delete() }
                 }
-                if (req.makePdf) {
-                    ArchiveJob.setStatus("Generando PDF…")
-                    try {
-                        val pdf = File(dir, "$base.pdf")
-                        PdfExporter.export(this, pages, title, dir, pdf)
-                        log("[OK] PDF generado: ${pdf.name}")
-                        outputs += OutputFile(pdf, "application/pdf", req.copyToDownloads && Downloads.copy(this, pdf, "application/pdf"))
-                    } catch (e: Exception) {
-                        log("[!] Error generando el PDF: ${e.message}")
+                var first = 1
+                volumes.forEachIndexed { i, vol ->
+                    val n = i + 1
+                    val last = first + vol.size - 1
+                    val vTitle = com.webbookarchiver.core.Volumes.title(title, n, total, first, last)
+                    val stem = com.webbookarchiver.core.Volumes.stem(base, n, total)
+                    val tag = if (total > 1) " (fascículo $n de $total)" else ""
+                    if (req.makeEpub) {
+                        ArchiveJob.setStatus("Generando EPUB$tag…")
+                        try {
+                            val epub = Books.buildEpub(vol, vTitle, File(dir, "$stem.epub"), mediaDir = c.mediaDir)
+                            log("[OK] EPUB generado: ${epub.name}")
+                            outputs += OutputFile(epub, "application/epub+zip", req.copyToDownloads && Downloads.copy(this, epub, "application/epub+zip"))
+                        } catch (e: Exception) {
+                            log("[!] Error generando el EPUB$tag: ${e.message}")
+                        }
                     }
+                    if (req.makePdf) {
+                        ArchiveJob.setStatus("Generando PDF$tag…")
+                        try {
+                            val pdf = File(dir, "$stem.pdf")
+                            PdfExporter.export(this, vol, vTitle, dir, pdf)
+                            log("[OK] PDF generado: ${pdf.name}")
+                            outputs += OutputFile(pdf, "application/pdf", req.copyToDownloads && Downloads.copy(this, pdf, "application/pdf"))
+                        } catch (e: Exception) {
+                            log("[!] Error generando el PDF$tag: ${e.message}")
+                        }
+                    }
+                    first = last + 1
                 }
                 if (req.makeGraph) {
                     ArchiveJob.setStatus("Generando el grafo de conocimiento…")
