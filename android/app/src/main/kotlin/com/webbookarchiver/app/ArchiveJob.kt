@@ -25,6 +25,8 @@ data class JobRequest(
     val timeoutMs: Int = 25000,
     /** Agente de usuario, avisos de cookies, contenido desplegable, reintentos… */
     val browser: BrowserOptions = BrowserOptions(),
+    /** El prefijo de ruta lo puso la app (web de documentación con versiones). */
+    val autoPrefix: Boolean = false,
 )
 
 /** Fichero generado por un trabajo. */

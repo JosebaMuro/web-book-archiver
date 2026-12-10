@@ -438,13 +438,19 @@ class MainActivity : Activity(), ArchiveJob.Listener {
                 return
             }
         }
+        // Webs de documentación con versiones e idiomas (docs.python.org/es/3.14/…): sin
+        // prefijo escrito se archiva solo esa versión. Escribir «/» en el prefijo lo evita.
+        val typedPrefix = prefixInput.text.toString().trim().ifEmpty { null }
+        val autoPrefix = if (typedPrefix == null && !wholeDomainCheck.isChecked) {
+            try { com.webbookarchiver.core.Urls.versionedDocsPrefix(com.webbookarchiver.core.Urls.ensureScheme(url)) } catch (_: Exception) { null }
+        } else null
         val options = CrawlOptions(
             startUrl = url,
             // Todo el dominio: 0 páginas y profundidad -1 = sin límite.
             maxPages = if (wholeDomainCheck.isChecked) 0 else maxPagesInput.text.toString().toIntOrNull()?.coerceIn(1, 100_000) ?: 30,
             maxDepth = if (wholeDomainCheck.isChecked) -1 else depthInput.text.toString().toIntOrNull()?.coerceIn(0, 100) ?: 4,
             delaySeconds = delayInput.text.toString().replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 60.0) ?: 0.8,
-            pathPrefix = prefixInput.text.toString().trim().ifEmpty { null },
+            pathPrefix = typedPrefix ?: autoPrefix,
             allowSubdomains = subdomainsCheck.isChecked,
             downloadAudioVideo = avCheck.isChecked,
             resume = resumeCheck.isChecked,
@@ -476,6 +482,7 @@ class MainActivity : Activity(), ArchiveJob.Listener {
         logText.text = "[i] Iniciando el archivado de $url…"
         val request = JobRequest(
             options = options,
+            autoPrefix = autoPrefix != null,
             title = titleInput.text.toString().trim().ifEmpty { null },
             engine = if (engineSpinner.selectedItemPosition == 1) "static" else "browser",
             makeEpub = epubCheck.isChecked,

@@ -263,13 +263,13 @@ Variable `WBA_BROWSER_PATH`: Chromium alternativo para las pruebas y la CLI.
 | Paquete | Cómo se construye | Probado en |
 |---|---|---|
 | `web-book-archiver-src.zip` | `git archive` | — |
-| `web-book-archiver_1.7.2_amd64.deb` | `packaging/linux/build_linux.sh` (PyInstaller + `dpkg-deb`) | Ubuntu 24.04 limpio: instalar, generar EPUB/PDF, desinstalar |
-| `web-book-archiver-1.7.2-x86_64.AppImage` | ídem (`appimagetool` + runtime type2) | Debian 12 mínimo (sin fuentes) |
-| `web-book-archiver-1.7.2-linux-x86_64.run` | ídem (`makeself`) | Fedora 40, usuario sin privilegios; desinstalación |
-| `web-book-archiver-1.7.2-linux-x86_64.tar.gz` | ídem | — |
-| `web-book-archiver-1.7.2-win64.exe` (un solo fichero) | PyInstaller bajo Wine (`packaging/windows/build_windows_wine.sh`) | Wine 9 |
-| `web-book-archiver-1.7.2-win64.msi` | `wixl` (msitools) sobre la carpeta de PyInstaller | Wine: instalación silenciosa, uso y desinstalación |
-| `web-book-archiver-1.7.2-win64-portable.zip` | carpeta de PyInstaller | Wine |
+| `web-book-archiver_1.7.3_amd64.deb` | `packaging/linux/build_linux.sh` (PyInstaller + `dpkg-deb`) | Ubuntu 24.04 limpio: instalar, generar EPUB/PDF, desinstalar |
+| `web-book-archiver-1.7.3-x86_64.AppImage` | ídem (`appimagetool` + runtime type2) | Debian 12 mínimo (sin fuentes) |
+| `web-book-archiver-1.7.3-linux-x86_64.run` | ídem (`makeself`) | Fedora 40, usuario sin privilegios; desinstalación |
+| `web-book-archiver-1.7.3-linux-x86_64.tar.gz` | ídem | — |
+| `web-book-archiver-1.7.3-win64.exe` (un solo fichero) | PyInstaller bajo Wine (`packaging/windows/build_windows_wine.sh`) | Wine 9 |
+| `web-book-archiver-1.7.3-win64.msi` | `wixl` (msitools) sobre la carpeta de PyInstaller | Wine: instalación silenciosa, uso y desinstalación |
+| `web-book-archiver-1.7.3-win64-portable.zip` | carpeta de PyInstaller | Wine |
 
 Los binarios Linux se compilan en Ubuntu 22.04, por lo que requieren **glibc ≥ 2.35**.
 Incluyen Python, todas las librerías, Pango/HarfBuzz/fontconfig y fuentes DejaVu
@@ -327,7 +327,7 @@ binarios, genera el MSI y, al crear una etiqueta `v1.6.0`, publica todo en una R
 
 ### 4.3 Android (APK)
 
-Hay una app nativa en Kotlin, `web-book-archiver-1.7.1-android.apk`. No reutiliza el
+Hay una app nativa en Kotlin, `web-book-archiver-1.7.3-android.apk`. No reutiliza el
 código Python: es una traducción a Kotlin del mismo diseño. Arquitectura, compilación y
 pruebas en el apartado 7.
 
