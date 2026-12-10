@@ -37,8 +37,25 @@ class Reader(
         fun loadPages(siteDir: File): List<Page> {
             val f = File(siteDir, "crawl_state.json")
             if (!f.isFile) return emptyList()
-            val arr = JSONObject(f.readText(Charsets.UTF_8)).optJSONArray("pages") ?: return emptyList()
-            return (0 until arr.length()).map { Page.fromJson(arr.getJSONObject(it)) }
+            // Desde la 1.7.4 las páginas están en pages.jsonl y se leen del disco según hacen falta.
+            var count = -1
+            val inline = mutableListOf<Page>()
+            com.webbookarchiver.core.JsonStream(f.bufferedReader(Charsets.UTF_8)).use { js ->
+                js.beginObject()
+                while (true) {
+                    when (js.nextKey() ?: break) {
+                        "pages" -> { js.beginArray(); while (js.hasNextElement()) inline += Page.fromJson(js.readValue() as JSONObject) }
+                        "pages_count" -> count = (js.readValue() as Number).toInt()
+                        else -> js.readValue()
+                    }
+                }
+            }
+            val store = File(siteDir, com.webbookarchiver.core.PageStore.FILE)
+            if (inline.isEmpty() && store.isFile) {
+                val pages = com.webbookarchiver.core.PageStore(store)
+                return if (count in 0 until pages.size) pages.subList(0, count) else pages
+            }
+            return inline
         }
 
         private val STOP = setOf(
@@ -80,7 +97,15 @@ class Reader(
      */
     val chunks: List<Chunk> by lazy {
         val out = mutableListOf<Chunk>()
-        pages.forEachIndexed { i, p ->
+        // Texto + índice de búsqueda ocupan ~8 bytes por carácter: si el libro no cabe
+        // en el presupuesto de memoria, se indexan los primeros capítulos que quepan.
+        val budget = com.webbookarchiver.core.MemoryBudget.bytes
+        var used = 0L
+        for ((i, p) in pages.withIndex()) {
+            if (used * 8 > budget) {
+                indexedChapters = i
+                break
+            }
             val title = TextClean.clean(p.title).ifEmpty { p.url }
             var section: String? = null
             val buf = StringBuilder()
@@ -90,6 +115,7 @@ class Reader(
                 if (body.length > 40) {
                     val head = bufSection?.takeIf { !body.startsWith("#") }?.let { "($it)\n" } ?: ""
                     out += Chunk(i + 1, title, head + body)
+                    used += head.length + body.length + title.length
                 }
                 buf.setLength(0)
             }
@@ -111,6 +137,10 @@ class Reader(
         }
         out
     }
+
+    /** Capítulos que entraron en el índice de búsqueda, o null si entraron todos. */
+    @Volatile var indexedChapters: Int? = null
+        private set
 
     /** Parte una línea demasiado larga en trozos que acaban en fin de frase o espacio. */
     private fun splitLong(line: String, max: Int): List<String> {

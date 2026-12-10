@@ -38,6 +38,14 @@ class GraphActivity : Activity() {
             settings.domStorageEnabled = false
             settings.mediaPlaybackRequiresUserGesture = true
             webViewClient = object : WebViewClient() {
+                override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                    // Página demasiado pesada para la memoria: se cierra esta pantalla, no la app.
+                    android.widget.Toast.makeText(this@GraphActivity, "La página era demasiado pesada y el navegador se cerró.", android.widget.Toast.LENGTH_LONG).show()
+                    (view.parent as? android.view.ViewGroup)?.removeView(view)
+                    try { view.destroy() } catch (_: Exception) {}
+                    finish()
+                    return true
+                }
                 override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
                     val u = request.url
                     if (u.scheme == "http" || u.scheme == "https") {

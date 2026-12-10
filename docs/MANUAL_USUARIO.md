@@ -159,6 +159,12 @@ Si el archivo es muy grande, EPUB y PDF se reparten en **fascículos** de como m
 X–Y)». El tamaño se cambia en «Fascículos de máx. (MB)» (0 = un solo libro) o con
 `--volume-mb 300`; `--volume-chapters 200` limita además los capítulos por fascículo.
 
+En **Android** la app calcula al empezar cuánta memoria puede usar según la RAM libre del
+móvil (como mucho 1 GB; el registro lo indica) y va guardando cada página en disco, así que
+puede archivar webs de miles de páginas sin cerrarse. Los PDF del móvil se reparten en
+fascículos más pequeños (como mucho 150 MB y 300 capítulos) y las fotos muy grandes se
+reducen dentro del PDF; las originales siguen en `media/`.
+
 ### 3.2 Terminal
 
 Los mismos campos en una pantalla de texto. Se navega con Tab / Mayús+Tab, Espacio marca

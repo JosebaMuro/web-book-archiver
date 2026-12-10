@@ -431,7 +431,7 @@ page pages home search read next previous back here link links site privacy term
         json.writeText(toJson(graph).toString(1), Charsets.UTF_8)
         gml.writeText(toGraphml(graph), Charsets.UTF_8)
         val tmp = File(outDir, "$base.grafo.zip.tmp")
-        ZipOutputStream(FileOutputStream(tmp)).use { z ->
+        ZipOutputStream(FileOutputStream(tmp).buffered(256 * 1024)).use { z ->
             for (f in listOf(html, json, gml)) {
                 z.putNextEntry(ZipEntry("$base/${f.name}")); f.inputStream().use { it.copyTo(z) }; z.closeEntry()
             }
@@ -442,12 +442,17 @@ page pages home search read next previous back here link links site privacy term
                 val src = File(mediaDir, ref.substringAfterLast('/'))
                 if (!src.isFile) continue
                 // Imágenes y audio ya van comprimidos: se guardan tal cual.
-                val bytes = src.readBytes()
-                val e = ZipEntry("$base/$ref").apply {
-                    method = ZipEntry.STORED; size = bytes.size.toLong(); compressedSize = size
-                    crc = CRC32().apply { update(bytes) }.value
+                // Se leen a trozos (primero para la suma CRC y luego para copiarlos): un vídeo
+                // grande no pasa entero por la memoria.
+                val crc = CRC32()
+                src.inputStream().use { input ->
+                    val buf = ByteArray(256 * 1024)
+                    while (true) { val n = input.read(buf); if (n < 0) break; crc.update(buf, 0, n) }
                 }
-                z.putNextEntry(e); z.write(bytes); z.closeEntry()
+                val e = ZipEntry("$base/$ref").apply {
+                    method = ZipEntry.STORED; size = src.length(); compressedSize = size; this.crc = crc.value
+                }
+                z.putNextEntry(e); src.inputStream().use { it.copyTo(z, 256 * 1024) }; z.closeEntry()
             }
         }
         if (zip.exists()) zip.delete()

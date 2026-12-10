@@ -34,6 +34,8 @@ class LiteRtModel private constructor(
     /** Acelerador con el que arrancó: "NPU", "GPU" o "CPU". */
     val accelerator: String,
     val contextSize: Int,
+    /** Copias reducidas de las imágenes que se pasan al modelo de visión. */
+    private val visionDir: File,
 ) : AutoCloseable {
 
     companion object {
@@ -79,7 +81,7 @@ class LiteRtModel private constructor(
                 try {
                     log("Iniciando ${file.name} en $acc…")
                     engine.initialize()
-                    return LiteRtModel(file, engine, acc, contextSize)
+                    return LiteRtModel(file, engine, acc, contextSize, File(cacheDir, "vision_reducidas"))
                 } catch (e: Throwable) {
                     runCatching { engine.close() }
                     errors += "$acc: ${e.message ?: e.javaClass.simpleName}"
@@ -101,7 +103,9 @@ class LiteRtModel private constructor(
 
     private fun contentsOf(m: ChatMessage): Contents {
         val parts = mutableListOf<Content>()
-        m.images.filter { File(it).isFile }.forEach { parts += Content.ImageFile(it) }
+        // Las imágenes grandes se reducen antes: decodificar una de 8000 px dentro del
+        // motor nativo puede gastar cientos de MB y cerrar la app.
+        m.images.mapNotNull { MemoryGuard.forVision(visionDir, it) }.forEach { parts += Content.ImageFile(it) }
         parts += Content.Text(m.content)
         return Contents.of(parts)
     }

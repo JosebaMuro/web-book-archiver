@@ -111,7 +111,9 @@ class ReaderActivity : Activity() {
         setBusy(true)
 
         Thread {
-            val loaded = try { Reader.loadPages(dir) } catch (_: Exception) { emptyList() }
+            // Las páginas se leen del disco según hacen falta (pages.jsonl); aquí solo los títulos.
+            val loaded = try { Reader.loadPages(dir) } catch (_: Exception) { emptyList() } catch (_: OutOfMemoryError) { emptyList() }
+            val titles = try { loaded.mapIndexed { i, p -> "${i + 1}. ${p.title}" } } catch (_: Throwable) { emptyList() }
             runOnUiThread {
                 pages = loaded
                 if (loaded.isEmpty()) {
@@ -123,7 +125,7 @@ class ReaderActivity : Activity() {
                     siteDir = dir, vision = engine.local.supportsVision(),
                 )
                 chapters.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
-                    loaded.mapIndexed { i, p -> "${i + 1}. ${p.title}" })
+                    titles)
                 updateInfo()
                 setBusy(false)
             }
@@ -170,6 +172,8 @@ class ReaderActivity : Activity() {
                 "\n\n— ${a.model} · %.1f s$src".format(secs)
             } catch (e: Exception) {
                 "\n\n✗ ${e.message}"
+            } catch (e: OutOfMemoryError) {
+                "\n\n✗ El libro es demasiado grande para la memoria del móvil."
             }
             runOnUiThread {
                 if (first && output.text == "Pensando…") output.text = ""

@@ -86,7 +86,8 @@ class CrawlerTest {
         val first = crawl(site.url + "/") { it.copy(maxPages = 1) }
         assertEquals(1, first.size)
         val state = JSONObject(File(tmp, "crawl_state.json").readText())
-        assertEquals(2, state.getInt("version"))
+        assertEquals(3, state.getInt("version"))
+        assertTrue(File(tmp, "pages.jsonl").isFile)
         assertTrue(state.getJSONArray("queue").length() > 0)
         val second = crawl(site.url + "/") { it.copy(maxPages = 10) }
         assertEquals(3, second.size)

@@ -31,6 +31,9 @@ class ArchiveService : Service() {
         private const val CHANNEL_DONE = "terminado"
         private const val NOTIF_PROGRESS = 1
         private const val NOTIF_DONE = 2
+        /** Tamaño máximo de un fascículo PDF en el móvil (MB estimados y capítulos). */
+        private const val PDF_MAX_MB = 150.0
+        private const val PDF_MAX_CHAPTERS = 300
 
         /** true mientras el servicio existe (para detectar estados colgados). */
         @Volatile var alive = false
@@ -56,6 +59,8 @@ class ArchiveService : Service() {
     @Volatile private var stopSummaries = false
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastNotify = 0L
+    /** Copias temporales de las páginas con descripciones o resúmenes de la IA. */
+    private val aiStores = java.util.concurrent.CopyOnWriteArrayList<com.webbookarchiver.core.PageStore>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -158,6 +163,9 @@ class ArchiveService : Service() {
             val dir = File(archivesRoot(this), Urls.slugify(netloc + prefix))
             outDir = dir
             log("[i] Carpeta de trabajo: ${dir.absolutePath}")
+            // Presupuesto de memoria según la RAM libre ahora mismo: las páginas van a disco
+            // en cuanto se descargan y en memoria solo queda lo que cabe en él.
+            log("[i] Memoria para el contenido: " + MemoryGuard.configure(this))
             if (req.autoPrefix && prefix.isNotEmpty()) {
                 log("[i] Solo se archiva $prefix: las demás versiones e idiomas de la web quedan fuera " +
                     "(escribe «/» en «Prefijo de ruta» para recorrerlas todas)")
@@ -182,11 +190,12 @@ class ArchiveService : Service() {
             } else {
                 WebViewFetcher(this, req.timeoutMs, req.blockAds, req.ignoreHttpsErrors, req.browser, log)
             }
-            var pages = fetcher.use { c.crawl(it) }
+            var pages: List<com.webbookarchiver.core.Page> = fetcher.use { c.crawl(it) }
             if (req.aiSummary && pages.isNotEmpty() && !c.interrupted) {
                 pages = describeImages(pages, dir)
                 pages = summarize(pages, dir)
             }
+            aiStores.forEach { if (it !== pages) it.close() }
 
             if (pages.isEmpty()) {
                 finalStatus = "No se ha obtenido ninguna página con contenido."
@@ -195,42 +204,28 @@ class ArchiveService : Service() {
                 val base = Urls.slugify(netloc)
                 val title = req.title?.takeIf { it.isNotBlank() } ?: "Archivo de $netloc"
                 log("[i] Encuadernando ${pages.size} páginas…")
-                val volumes = if (req.makeEpub || req.makePdf)
-                    com.webbookarchiver.core.Volumes.split(pages, c.mediaDir, req.volumeMb) else listOf(pages)
-                val total = volumes.size
-                if (total > 1) log("[i] El archivo se reparte en $total fascículos (máx. ${req.volumeMb.toInt()} MB cada uno).")
                 for (ext in listOf("epub", "pdf")) {
                     dir.listFiles { f -> f.name.startsWith("${base}_fasciculo_") && f.name.endsWith(".$ext") }?.forEach { it.delete() }
                 }
-                var first = 1
-                volumes.forEachIndexed { i, vol ->
-                    val n = i + 1
-                    val last = first + vol.size - 1
-                    val vTitle = com.webbookarchiver.core.Volumes.title(title, n, total, first, last)
-                    val stem = com.webbookarchiver.core.Volumes.stem(base, n, total)
-                    val tag = if (total > 1) " (fascículo $n de $total)" else ""
-                    if (req.makeEpub) {
-                        ArchiveJob.setStatus("Generando EPUB$tag…")
-                        try {
-                            val epub = Books.buildEpub(vol, vTitle, File(dir, "$stem.epub"), mediaDir = c.mediaDir)
-                            log("[OK] EPUB generado: ${epub.name}")
-                            outputs += OutputFile(epub, "application/epub+zip", req.copyToDownloads && Downloads.copy(this, epub, "application/epub+zip"))
-                        } catch (e: Exception) {
-                            log("[!] Error generando el EPUB$tag: ${e.message}")
-                        }
+                // Los fascículos son vistas de las páginas en disco: cada uno se lee y se
+                // escribe por partes. El PDF los hace más pequeños porque el motor de
+                // impresión de Chromium maqueta el fascículo entero en memoria.
+                if (req.makeEpub) {
+                    val volumes = com.webbookarchiver.core.Volumes.split(pages, c.mediaDir, req.volumeMb)
+                    if (volumes.size > 1) log("[i] El EPUB se reparte en ${volumes.size} fascículos (máx. ${req.volumeMb.toInt()} MB cada uno).")
+                    writeVolumes(volumes, title, base, "EPUB", outputs, req) { vol, vTitle, stem ->
+                        Books.buildEpub(vol, vTitle, File(dir, "$stem.epub"), mediaDir = c.mediaDir) to "application/epub+zip"
                     }
-                    if (req.makePdf) {
-                        ArchiveJob.setStatus("Generando PDF$tag…")
-                        try {
-                            val pdf = File(dir, "$stem.pdf")
-                            PdfExporter.export(this, vol, vTitle, dir, pdf)
-                            log("[OK] PDF generado: ${pdf.name}")
-                            outputs += OutputFile(pdf, "application/pdf", req.copyToDownloads && Downloads.copy(this, pdf, "application/pdf"))
-                        } catch (e: Exception) {
-                            log("[!] Error generando el PDF$tag: ${e.message}")
-                        }
+                }
+                if (req.makePdf) {
+                    val pdfMb = if (req.volumeMb > 0) minOf(req.volumeMb, PDF_MAX_MB) else PDF_MAX_MB
+                    val volumes = com.webbookarchiver.core.Volumes.split(pages, c.mediaDir, pdfMb, PDF_MAX_CHAPTERS)
+                    if (volumes.size > 1) log("[i] El PDF se reparte en ${volumes.size} fascículos (máx. ${pdfMb.toInt()} MB y $PDF_MAX_CHAPTERS capítulos cada uno, para no agotar la memoria del móvil).")
+                    writeVolumes(volumes, title, base, "PDF", outputs, req) { vol, vTitle, stem ->
+                        val pdf = File(dir, "$stem.pdf")
+                        PdfExporter.export(this, vol, vTitle, dir, pdf)
+                        pdf to "application/pdf"
                     }
-                    first = last + 1
                 }
                 if (req.makeGraph) {
                     ArchiveJob.setStatus("Generando el grafo de conocimiento…")
@@ -244,16 +239,25 @@ class ArchiveService : Service() {
                         outputs += OutputFile(files[3], "application/zip", req.copyToDownloads && Downloads.copy(this, files[3], "application/zip"))
                     } catch (e: Exception) {
                         log("[!] Error generando el grafo: ${e.message}")
+                    } catch (e: OutOfMemoryError) {
+                        log("[!] El grafo no cabe en la memoria del móvil: se omite (los libros sí se han generado).")
                     }
                 }
                 if (outputs.any { it.downloadsCopy }) log("[i] Copia guardada en Descargas/${Downloads.FOLDER}")
                 val stopped = if (c.interrupted) " (detenido; puedes reanudarlo)" else ""
                 finalStatus = "Listo: ${pages.size} páginas$stopped."
             }
+        } catch (e: OutOfMemoryError) {
+            finalStatus = "Error: memoria agotada. El progreso está guardado: reanuda el archivado o baja el tamaño de los fascículos."
+            log("[!] $finalStatus")
+            CrashLog.record(this, "Memoria agotada durante el archivado", e)
         } catch (e: Throwable) {
             finalStatus = "Error: ${e.message ?: e.javaClass.simpleName}"
             log("[!] $finalStatus")
         } finally {
+            crawler?.pages?.close()
+            aiStores.forEach { it.close(); it.file.delete() }
+            aiStores.clear()
             crawler = null
             try { wakeLock?.release() } catch (_: Exception) {}
         }
@@ -263,6 +267,39 @@ class ArchiveService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
+
+    /**
+     * Genera un fichero por fascículo con [make]. Un fallo (o falta de memoria) en
+     * uno no impide los demás: la memoria del que falló se libera al salir.
+     */
+    private fun writeVolumes(
+        volumes: List<List<com.webbookarchiver.core.Page>>, title: String, base: String, kind: String,
+        outputs: MutableList<OutputFile>, req: JobRequest,
+        make: (List<com.webbookarchiver.core.Page>, String, String) -> Pair<File, String>,
+    ) {
+        val total = volumes.size
+        var first = 1
+        volumes.forEachIndexed { i, vol ->
+            val n = i + 1
+            val last = first + vol.size - 1
+            val vTitle = com.webbookarchiver.core.Volumes.title(title, n, total, first, last)
+            val stem = com.webbookarchiver.core.Volumes.stem(base, n, total)
+            val tag = if (total > 1) " (fascículo $n de $total)" else ""
+            ArchiveJob.setStatus("Generando $kind$tag…")
+            try {
+                val (file, mime) = make(vol, vTitle, stem)
+                log("[OK] $kind generado: ${file.name}")
+                outputs += OutputFile(file, mime, req.copyToDownloads && Downloads.copy(this, file, mime))
+            } catch (e: OutOfMemoryError) {
+                ArchiveJob.log("[!] El $kind$tag no cabe en la memoria del móvil. Prueba con fascículos más pequeños.")
+            } catch (e: Exception) {
+                ArchiveJob.log("[!] Error generando el $kind$tag: ${e.message}")
+            }
+            first = last + 1
+        }
+    }
+
+    private fun log(line: String) = ArchiveJob.log(line)
 
     /** Relaciones sujeto-relación-objeto de cada capítulo extraídas con IA (para el grafo). */
     private fun extractRelations(pages: List<com.webbookarchiver.core.Page>): List<com.webbookarchiver.core.Triple> {
@@ -296,17 +333,20 @@ class ArchiveService : Service() {
         ArchiveJob.log("[i] Leyendo las imágenes sin descripción con el modelo local (visión)…")
         return try {
             var described = 0
-            val out = com.webbookarchiver.core.llm.ImageDescriber(ai.router, dir).describeAll(
+            val describer = com.webbookarchiver.core.llm.ImageDescriber(ai.router, dir)
+            val done = describer.describePending(
                 pages,
-                onProgress = { done, total ->
-                    described = done
-                    ArchiveJob.setStatus("Leyendo imágenes con IA $done/$total…")
-                    updateProgress("Leyendo imágenes con IA $done/$total", done, total)
+                onProgress = { n, total ->
+                    described = n
+                    ArchiveJob.setStatus("Leyendo imágenes con IA $n/$total…")
+                    updateProgress("Leyendo imágenes con IA $n/$total", n, total)
                 },
                 cancelled = { stopSummaries },
             )
             ArchiveJob.log("[OK] Imágenes descritas: $described")
-            out
+            if (done.isEmpty()) pages
+            else com.webbookarchiver.core.PageStore.map(pages, File(dir, ".pages_imagenes.jsonl")) { _, p -> describer.apply(p, done) }
+                .also { aiStores += it }
         } catch (e: Exception) {
             ArchiveJob.log("[!] No se pudieron describir las imágenes: ${e.message?.lineSequence()?.firstOrNull()}")
             pages
@@ -322,8 +362,9 @@ class ArchiveService : Service() {
         ArchiveJob.log("[i] Resumiendo ${pages.size} capítulos con IA…")
         var ok = 0
         var failures = 0
-        val out = pages.mapIndexed { i, p ->
-            if (stopSummaries || failures >= 3) return@mapIndexed p
+        // Las páginas resumidas se escriben a disco una a una (no se copian en memoria).
+        val out = com.webbookarchiver.core.PageStore.map(pages, File(dir, ".pages_resumen.jsonl")) { i, p ->
+            if (stopSummaries || failures >= 3) return@map p
             ArchiveJob.setStatus("Resumiendo con IA ${i + 1}/${pages.size}…")
             updateProgress("Resumiendo con IA ${i + 1}/${pages.size}", i + 1, pages.size)
             try {
@@ -337,6 +378,7 @@ class ArchiveService : Service() {
             }
         }
         ArchiveJob.log("[OK] Resúmenes añadidos: $ok de ${pages.size}")
+        aiStores += out
         return out
     }
 
@@ -353,6 +395,13 @@ class ArchiveService : Service() {
         } catch (_: SecurityException) {
             // Sin permiso de notificaciones: el resultado se ve igualmente en la app.
         }
+    }
+
+    /** Android pide liberar memoria: se vacía la caché de páginas (siguen en disco). */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        crawler?.pages?.trimMemory()
+        aiStores.forEach { it.trimMemory() }
     }
 
     override fun onDestroy() {

@@ -28,26 +28,31 @@ object Volumes {
         return (total * OVERHEAD).toLong()
     }
 
+    /**
+     * Devuelve los fascículos como vistas (subList) de [pages]: si las páginas
+     * están en disco ([PageStore]) se leen al encuadernar, sin copiarlas en memoria.
+     */
     fun split(pages: List<Page>, mediaDir: File, maxMb: Double = 500.0, maxChapters: Int = 0): List<List<Page>> {
         if (pages.isEmpty()) return emptyList()
         val limit = if (maxMb > 0) (maxMb * 1024 * 1024).toLong() else 0L
         val volumes = mutableListOf<List<Page>>()
-        var current = mutableListOf<Page>()
+        var start = 0
         var size = 0L
         var seen = mutableSetOf<String>()
-        for (page in pages) {
+        for (i in pages.indices) {
+            val page = pages[i]
             var add = estimatePageBytes(page, mediaDir, seen)
-            val full = (limit > 0 && current.isNotEmpty() && size + add > limit) ||
-                (maxChapters > 0 && current.size >= maxChapters)
+            val count = i - start
+            val full = (limit > 0 && count > 0 && size + add > limit) ||
+                (maxChapters > 0 && count >= maxChapters)
             if (full) {
-                volumes += current
-                current = mutableListOf(); size = 0L; seen = mutableSetOf()
+                volumes += pages.subList(start, i)
+                start = i; size = 0L; seen = mutableSetOf()
                 add = estimatePageBytes(page, mediaDir, seen)
             }
-            current += page
             size += add
         }
-        if (current.isNotEmpty()) volumes += current
+        volumes += pages.subList(start, pages.size)
         return volumes
     }
 

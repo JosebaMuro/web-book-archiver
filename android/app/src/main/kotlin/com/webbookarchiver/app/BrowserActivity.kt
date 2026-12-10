@@ -84,6 +84,14 @@ class BrowserActivity : Activity() {
         webView.settings.builtInZoomControls = true
         webView.settings.displayZoomControls = false
         webView.webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                // Página demasiado pesada para la memoria: se cierra esta pantalla, no la app.
+                android.widget.Toast.makeText(this@BrowserActivity, "La página era demasiado pesada y el navegador se cerró.", android.widget.Toast.LENGTH_LONG).show()
+                (view.parent as? android.view.ViewGroup)?.removeView(view)
+                try { view.destroy() } catch (_: Exception) {}
+                finish()
+                return true
+            }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val scheme = request.url.scheme?.lowercase()
                 return scheme != "http" && scheme != "https"
