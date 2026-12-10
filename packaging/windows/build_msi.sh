@@ -14,10 +14,9 @@ trap 'rm -rf "$WORK"' EXIT
 (cd "$SRC" && find . -type f | sed 's|^\./||' | sort) | \
   wixl-heat --prefix "" --directory-ref INSTALLDIR --component-group AppFiles \
             --var var.SourceDir --win64 > "$WORK/files.wxs"
-# wixl-heat da a cada componente un GUID fijo según su ruta. En una actualización
-# (MajorUpgrade) Windows Installer calcula qué instalar ANTES de quitar la versión vieja
-# y, con los mismos GUID, deja sin copiar parte de los ficheros (faltaban los .exe o
-# python312.dll: «Failed to load Python DLL»). GUID distintos en cada versión.
+# GUID de componente distintos en cada versión (la versión vieja se quita entera antes de
+# copiar la nueva). La causa real de los ficheros que faltaban tras actualizar está en
+# REINSTALLMODE (ver web-book-archiver.wxs).
 python3 - "$WORK/files.wxs" "$VERSION" <<'PY'
 import re, sys, uuid
 path, version = sys.argv[1], sys.argv[2]
