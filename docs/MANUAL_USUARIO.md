@@ -165,6 +165,10 @@ puede archivar webs de miles de páginas sin cerrarse. Los PDF del móvil se rep
 fascículos más pequeños (como mucho 150 MB y 300 capítulos) y las fotos muy grandes se
 reducen dentro del PDF; las originales siguen en `media/`.
 
+Además, cada web ocupa como mucho **5 GB** en el móvil: el rastreo usa la mitad y deja el
+resto para los libros. Al llegar al límite se para, guarda el progreso y encuaderna lo que
+ya tiene; también se para si quedan menos de 300 MB libres en el móvil.
+
 ### 3.2 Terminal
 
 Los mismos campos en una pantalla de texto. Se navega con Tab / Mayús+Tab, Espacio marca

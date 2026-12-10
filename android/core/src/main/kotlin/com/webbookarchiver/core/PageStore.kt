@@ -128,15 +128,16 @@ class PageStore(val file: File, private val budgetBytes: Long = MemoryBudget.byt
         }
     }
 
-    /** Añade una página al final (se escribe en disco en el acto). */
+    /** Añade una página al final (se escribe en disco en el acto). Devuelve los bytes escritos. */
     @Synchronized
-    fun append(page: Page) {
+    fun append(page: Page): Long {
         val bytes = (page.toJson().toString() + "\n").toByteArray(Charsets.UTF_8)
         val f = io()
         f.seek(end)
         f.write(bytes)
         pushOffset(end)
         end += bytes.size
+        return bytes.size.toLong()
     }
 
     /** Se queda con las primeras [n] páginas (al reanudar, descarta las no guardadas en el estado). */

@@ -421,7 +421,11 @@ page pages home search read next previous back here link links site privacy term
      * Escribe base.grafo.html, base.grafo.json, base.graphml y base.grafo.zip (los
      * tres anteriores más los archivos multimedia en media/).
      */
-    fun writeFiles(graph: KnowledgeGraph, outDir: File, base: String, mediaDir: File = File(outDir, "media")): List<File> {
+    fun writeFiles(
+        graph: KnowledgeGraph, outDir: File, base: String, mediaDir: File = File(outDir, "media"),
+        /** false: el .zip lleva solo el visor y los datos (sin copiar media/, para ahorrar espacio). */
+        includeMedia: Boolean = true,
+    ): List<File> {
         outDir.mkdirs()
         val html = File(outDir, "$base.grafo.html")
         val json = File(outDir, "$base.grafo.json")
@@ -436,7 +440,7 @@ page pages home search read next previous back here link links site privacy term
                 z.putNextEntry(ZipEntry("$base/${f.name}")); f.inputStream().use { it.copyTo(z) }; z.closeEntry()
             }
             val added = HashSet<String>()
-            for (n in graph.nodes) {
+            for (n in if (includeMedia) graph.nodes else emptyList()) {
                 val ref = n.path ?: continue
                 if (n.type != "media" || !added.add(ref)) continue
                 val src = File(mediaDir, ref.substringAfterLast('/'))
