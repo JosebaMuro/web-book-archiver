@@ -192,6 +192,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: windows-installers, path: inst }
+      - uses: actions/download-artifact@v4
+        with: { name: windows, path: win }
       - name: Instalar la versión anterior publicada (para probar la actualización)
         shell: pwsh
         env: { GH_TOKEN: "${{ github.token }}" }
@@ -212,12 +214,17 @@ jobs:
           $msi = (Get-ChildItem inst\*.msi)[0].FullName
           $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'new.log' -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content new.log -Tail 60; exit 1 }
-          Get-ChildItem "C:\Program Files\Web Book Archiver" | Select-Object Name, Length
-          "ficheros instalados: $((Get-ChildItem -Recurse -File 'C:\Program Files\Web Book Archiver').Count)"
-          $n = (Get-ChildItem -Recurse -File 'C:\Program Files\Web Book Archiver').Count
-          if (!(Test-Path 'C:\Program Files\Web Book Archiver\web-book-archiver-gui.exe') -or !(Test-Path 'C:\Program Files\Web Book Archiver\_internal\python312.dll')) {
-            Select-String -Path new.log -Pattern 'web-book-archiver-gui.exe|python312.dll|RemoveExistingProducts|Action start|Won.t|Disallowing|Component:' | Select-Object -First 200 | ForEach-Object { $_.Line }
-            Write-Error "faltan ficheros tras actualizar ($n)"; exit 1 }
+          $dir = 'C:\Program Files\Web Book Archiver'
+          $src = (Resolve-Path 'win\dist\web-book-archiver').Path
+          $want = Get-ChildItem -Recurse -File $src | ForEach-Object { $_.FullName.Substring($src.Length) }
+          $have = Get-ChildItem -Recurse -File $dir | ForEach-Object { $_.FullName.Substring($dir.Length) }
+          $missing = $want | Where-Object { $have -notcontains $_ }
+          Write-Host "ficheros esperados: $($want.Count), instalados: $($have.Count), faltan: $($missing.Count)"
+          if ($missing.Count -gt 0) {
+            $missing | Select-Object -First 80 | ForEach-Object { Write-Host "  falta: $_" }
+            Select-String -Path new.log -Pattern 'web-book-archiver-gui.exe|RemoveExistingProducts|Disallowing|Won.t Overwrite' | Select-Object -First 60 | ForEach-Object { Write-Host $_.Line }
+            exit 1
+          }
       - name: Arrancar el programa instalado
         shell: pwsh
         run: |
