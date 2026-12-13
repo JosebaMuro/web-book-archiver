@@ -47,7 +47,7 @@ def lookup(cls, member, kind, seen=None):
 REF = re.compile(r"(invoke-\S+|[is]get\S*|[is]put\S*|new-instance|const-class|check-cast|instance-of) .*?, (L[^;]+;)(?:\.([^:]+):(\S+))?")
 found = {}
 for dex in dexes:
-    out = subprocess.run([dexdump, "-d", dex], capture_output=True, text=True).stdout
+    out = subprocess.run([dexdump, "-d", dex], capture_output=True, text=True, errors="replace").stdout
     current = None
     for line in out.splitlines():
         m = re.search(r"Class descriptor\s+: '(L[^']+;)'", line)

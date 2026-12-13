@@ -56,6 +56,7 @@ class AiActivity : Activity(), AiEngine.Listener {
     /** Imagen adjunta a la pregunta de prueba (copiada a la caché). */
     @Volatile private var chatImage: File? = null
     private lateinit var chatImageText: TextView
+    private lateinit var avatar: AvatarSession
 
     companion object {
         private const val REQ_IMPORT = 30
@@ -198,6 +199,16 @@ class AiActivity : Activity(), AiEngine.Listener {
             setBackgroundColor(0x14888888)
         }
         root.addView(chatOutput)
+        val avatarBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(avatarBox)
+        avatar = AvatarSession(this, avatarBox)
+
+        // --- Avatar
+        root.addView(section("Avatar"))
+        root.addView(label(
+            "Un personaje que lee las respuestas en voz alta, creado a partir de cualquier imagen (foto, dibujo, animal u objeto).",
+        ).apply { textSize = 12f })
+        root.addView(small("Mi avatar…") { startActivity(Intent(this, AvatarActivity::class.java)) })
 
         root.addView(section("Registro"))
         logText = TextView(this).apply {
@@ -627,10 +638,14 @@ class AiActivity : Activity(), AiEngine.Listener {
         chatOutput.text = ""
         chatCancel = false
         chatSend.isEnabled = false
+        avatar.begin()
         val t0 = System.currentTimeMillis()
         chatThread = Thread({
+            var streamed = false
             val msg = try {
                 val filter = Reasoning.StreamFilter { piece ->
+                    streamed = true
+                    avatar.token(piece)
                     runOnUiThread { chatOutput.append(piece) }
                     !chatCancel
                 }
@@ -643,6 +658,8 @@ class AiActivity : Activity(), AiEngine.Listener {
                     filter,
                 )
                 filter.finish()
+                if (!streamed) runOnUiThread { chatOutput.text = Reasoning.strip(r.text) }
+                avatar.end(r.text, streamed)
                 val secs = (System.currentTimeMillis() - t0) / 1000.0
                 val speed = if (r.completionTokens > 0 && secs > 0) " · %.1f tokens/s".format(r.completionTokens / secs) else ""
                 val thought = (r.reasoning ?: Reasoning.split(r.text).first)?.let {
@@ -650,6 +667,7 @@ class AiActivity : Activity(), AiEngine.Listener {
                 } ?: ""
                 "$thought\n\n— ${r.model}, %.1f s$speed".format(secs)
             } catch (e: Exception) {
+                avatar.fail()
                 "\n\n✗ ${e.message}"
             }
             runOnUiThread {
@@ -691,5 +709,16 @@ class AiActivity : Activity(), AiEngine.Listener {
     private fun stopChat() {
         chatCancel = true
         engine.local.cancel()
+        avatar.stop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::avatar.isInitialized) avatar.reload()
+    }
+
+    override fun onDestroy() {
+        if (::avatar.isInitialized) avatar.release()
+        super.onDestroy()
     }
 }
