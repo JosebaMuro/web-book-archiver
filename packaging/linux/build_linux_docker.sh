@@ -16,7 +16,7 @@ docker run --rm --network host -e HTTPS_PROXY="${HTTPS_PROXY:-}" -e DEBIAN_FRONT
   -v "$ROOT":/src:ro -v "$OUT":/out ubuntu:22.04 sh -c '
     set -e
     apt-get update -qq
-    apt-get install -y -qq --no-install-recommends python3 python3-venv python3-dev binutils \
+    apt-get install -y -qq --no-install-recommends python3 python3-venv python3-dev python3-tk binutils \
         libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b fonts-dejavu-core fontconfig file \
         ca-certificates makeself dpkg-dev fakeroot >/dev/null
     python3 -m venv /opt/venv
