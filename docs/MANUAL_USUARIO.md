@@ -151,23 +151,50 @@ Con «Índice primero» (activado por defecto; `--order index`) el trabajo va en
 Así los capítulos del EPUB y del PDF salen correlativos. Con `--order crawl` se usa el
 orden antiguo (según se van encontrando los enlaces).
 
-### 3.1.1 Fascículos (archivos grandes)
+### 3.1.1 Volúmenes (archivos grandes)
 
-Si el archivo es muy grande, EPUB y PDF se reparten en **fascículos** de como mucho 500 MB
-(aproximado) sin cortar ningún capítulo: `ejemplo_com_fasciculo_01.pdf`,
-`ejemplo_com_fasciculo_02.pdf`… Cada uno lleva en el título «Fascículo N de M (capítulos
-X–Y)». El tamaño se cambia en «Fascículos de máx. (MB)» (0 = un solo libro) o con
-`--volume-mb 300`; `--volume-chapters 200` limita además los capítulos por fascículo.
+Si el archivo es muy grande, el trabajo se reparte en **volúmenes** de como mucho 500 MB
+(aproximado) sin cortar ningún capítulo. El número total de volúmenes se decide antes de
+empezar a encuadernar y cada volumen lleva su EPUB, su PDF y su grafo, con el sufijo
+«volumen X de N»: `ejemplo_com - volumen 1 de 3.pdf`, `ejemplo_com - volumen 1 de 3.epub`,
+`ejemplo_com - volumen 1 de 3.grafo.zip`… El título de cada libro dice «Volumen X de N
+(capítulos A–B)». Con un solo volumen no se añade sufijo.
 
-En **Android** la app calcula al empezar cuánta memoria puede usar según la RAM libre del
-móvil (como mucho 1 GB; el registro lo indica) y va guardando cada página en disco, así que
-puede archivar webs de miles de páginas sin cerrarse. Los PDF del móvil se reparten en
-fascículos más pequeños (como mucho 150 MB y 300 capítulos) y las fotos muy grandes se
-reducen dentro del PDF; las originales siguen en `media/`.
+Al terminar cada volumen se **libera espacio y memoria**: se borran las imágenes, audio y
+vídeo descargados que ya no usa ningún volumen pendiente, y se suelta la memoria de ese
+volumen antes de seguir con el siguiente. Al acabar el último se borran también los datos
+de trabajo (`media/` y, en escritorio, `crawl_state.json`). Los libros y grafos generados
+no se borran nunca. Si detienes el archivado, no se borra nada, para poder reanudarlo.
 
-Además, cada web ocupa como mucho **5 GB** en el móvil: el rastreo usa la mitad y deja el
-resto para los libros. Al llegar al límite se para, guarda el progreso y encuaderna lo que
-ya tiene; también se para si quedan menos de 300 MB libres en el móvil.
+El tamaño se cambia en «Volúmenes de máx. (MB)» (0 = uno solo) o con `--volume-mb 300`;
+`--volume-chapters 200` limita además los capítulos por volumen. En escritorio, para poder
+regenerar después los libros con «Regenerar libros» (`--rebuild`), desmarca «Liberar espacio
+al terminar cada volumen» (`--conservar-trabajo`).
+
+En **Android** la app evalúa al empezar la RAM libre del móvil y se reserva una **memoria de
+trabajo de como mucho 3 GB**: la mitad de la RAM libre (menos en móviles con poca RAM o si
+Android avisa de memoria baja). Con menos RAM también funciona, con volúmenes PDF más
+pequeños (de 60 a 300 MB según la reserva). Entre volumen y volumen se vuelve a medir y, si
+el sistema va más justo, la reserva baja. Cada página se guarda en disco, así que puede
+archivar webs de miles de páginas sin cerrarse; las fotos muy grandes se reducen dentro del
+PDF. Al terminar, el texto se conserva para «Leer con IA» y el siguiente archivado de esa
+web empieza de cero.
+
+**Webs que no caben (Android).** Si lo descargado llena el espacio de trabajo, la app no se
+para: encuaderna lo que ya tiene en volúmenes, borra lo descargado, libera la RAM y sigue
+rastreando, parte a parte, hasta terminar la web. Mientras trabaja, los archivos se llaman
+`ejemplo_com - volumen 1 de.pdf`, `ejemplo_com - volumen 2 de.pdf`… porque aún no se sabe
+cuántos habrá; al terminar se renombran todos de golpe a `… volumen 1 de 7.pdf`. Dentro del
+libro el título dice «Volumen 1 (capítulos A–B)». Si lo detienes, al reanudar sigue por el
+volumen siguiente. Los libros terminados no cuentan en el espacio de trabajo.
+
+Además, el espacio de trabajo de cada web es como mucho **5 GB** en el móvil (en total, como mucho 8 GB: 5 GB de
+almacenamiento y 3 GB de RAM). Si el móvil no tiene 5 GB libres, la app avisa y ofrece usar
+el espacio disponible dejando siempre libre un margen para que el sistema siga estable (1 GB
+o el 10 % del almacenamiento, lo que sea mayor). Si aceptas, probablemente saldrán más
+volúmenes, más pequeños, e irá más despacio (más partes y más pasadas de encuadernado), pero
+se archiva la web entera. Si ni así llega a 512 MB, no empieza. El rastreo usa la mitad y deja
+el resto para encuadernar. Solo se para del todo si en el móvil quedan menos de 300 MB libres.
 
 ### 3.2 Terminal
 

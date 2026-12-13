@@ -15,15 +15,37 @@ import java.io.File
  */
 object MemoryGuard {
 
-    /** Calcula y fija el presupuesto de memoria con la RAM libre de este momento. */
+    /**
+     * Evalúa la RAM del sistema ahora mismo y fija la reserva de trabajo (como mucho
+     * 3 GB, menos si el móvil va justo) y el presupuesto para el contenido.
+     */
     fun configure(context: Context): String {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
-        val lowRam = am.isLowRamDevice || info.lowMemory
-        val budget = MemoryBudget.configure(info.availMem, lowRam)
+        val lowRam = am.isLowRamDevice
+        val budget = MemoryBudget.configure(info.availMem, lowRam, info.lowMemory)
+        val reserve = MemoryBudget.reserve
         val mb = { b: Long -> b / (1024 * 1024) }
-        return "${mb(budget)} MB (RAM libre del sistema: ${mb(info.availMem)} MB; " +
-            "memoria máxima de la app: ${mb(Runtime.getRuntime().maxMemory())} MB${if (lowRam) "; móvil con poca RAM" else ""})"
+        return "reserva de trabajo ${mb(reserve)} MB (máx. 3072 MB; RAM libre del sistema: ${mb(info.availMem)} de " +
+            "${mb(info.totalMem)} MB${if (lowRam) "; móvil con poca RAM" else ""}${if (info.lowMemory) "; Android avisa de memoria baja" else ""}); " +
+            "${mb(budget)} MB para el contenido en la app (memoria máxima de la app: ${mb(Runtime.getRuntime().maxMemory())} MB)"
+    }
+
+    /**
+     * Entre volúmenes: suelta la memoria del que acaba de terminar y vuelve a evaluar
+     * la RAM libre. Si el sistema va más justo que al empezar, baja la reserva (y con
+     * ella el tamaño de las cachés). Devuelve un aviso para el registro o null.
+     */
+    fun release(context: Context): String? {
+        System.gc()
+        val before = MemoryBudget.reserve
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val now = MemoryBudget.reserve(info.availMem, am.isLowRamDevice, info.lowMemory)
+        if (now >= before) return null
+        MemoryBudget.configure(info.availMem, am.isLowRamDevice, info.lowMemory)
+        return "[i] El sistema tiene menos RAM libre (${info.availMem / (1024 * 1024)} MB): reserva de trabajo " +
+            "reducida a ${now / (1024 * 1024)} MB."
     }
 
     /** Tamaño en píxeles de una imagen sin decodificarla, o null si Android no sabe leerla. */

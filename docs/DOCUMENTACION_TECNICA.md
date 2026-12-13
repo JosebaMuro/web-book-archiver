@@ -189,13 +189,35 @@ inicial va primero. La cola se reordena cada vez que se añaden enlaces y las p�
 devuelven ordenadas por esa clave. `indice_urls.txt` y `index_built` (en el estado) permiten
 reanudar sin repetir la fase 1.
 
-### 2.7.0 Fascículos (`volumes.py`, `Volumes.kt`, 1.7.2)
+### 2.7.0 Volúmenes (`volumes.py`, `Volumes.kt`; 1.7.2, por volumen desde 1.8.0)
 
 `split_volumes` agrupa las páginas en orden, sin partir ninguna, hasta un tamaño estimado
-(`--volume-mb`, 500 por defecto: imágenes admitidas en EPUB, contadas una vez por fascículo,
+(`--volume-mb`, 500 por defecto: imágenes admitidas en EPUB, contadas una vez por volumen,
 más 2 bytes por carácter de texto y 6 KB por capítulo, ×1,15) y un máximo de capítulos
-(`--volume-chapters`). Con más de un fascículo los ficheros son `<base>_fasciculo_NN.{epub,pdf}`
-y se borran los fascículos de ejecuciones anteriores. El grafo sigue siendo uno solo.
+(`--volume-chapters`). El reparto se hace una vez, antes de encuadernar, y es el mismo para
+EPUB, PDF y grafo, así que N se conoce desde el principio.
+
+Desde 1.8.0 la generación va volumen a volumen (`cli._build_volumes`,
+`ArchiveService.buildVolumes`): EPUB, PDF y grafo del volumen (`<base> - volumen X de N`
++ `.epub`, `.pdf`, `.grafo.html`, `.grafo.json`, `.graphml`, `.grafo.zip`); después, si el
+archivado no se detuvo, se borran los ficheros de `media/` cuyo último uso
+(`media_last_use`/`Volumes.mediaLastUse`) es ese volumen y se libera la memoria (escritorio:
+bloques de las páginas y `gc.collect()`; Android: cachés de `PageStore` y
+`MemoryGuard.release`, que vuelve a medir la RAM). Al terminar: escritorio borra `media/`,
+`crawl_state.json` y `pending_urls.txt` (`remove_work_data`) si ningún volumen falló;
+Android además **archiva por partes**: si el rastreo para por el espacio de trabajo
+(`Crawler.storageFull`), `ArchiveService` encuaderna las páginas nuevas (desde
+`paginas_encuadernadas` de `.volumenes.json`), borra `media/`, `.pdf_media/` y las copias de
+IA, llama a `Crawler.continueAfterFreeing()` y vuelve a `crawl()`; los volúmenes ya hechos no
+cuentan en el límite (`Crawler.finishedBytes` = `Volumes.outputBytes`). Mientras no se sabe
+N los ficheros son `<base> - volumen X de` (`Volumes.partStem`, título `partTitle`); al
+terminar sin detenerse `Volumes.finishNames` los renombra todos a `… de N`. Si todo cabe en
+una parte, se nombran ya con N. Las copias en Descargas se hacen al final, con el nombre
+definitivo. Al terminar, Android borra `media/` y `.pdf_media/`, conserva `crawl_state.json` y `pages.jsonl` para
+«Leer con IA» y deja la marca `.trabajo_liberado`: el siguiente archivado de esa web empieza
+de cero. `--conservar-trabajo` (GUI/TUI: «Liberar espacio») desactiva el borrado en
+escritorio. Al empezar se borran los volúmenes (y fascículos `_fasciculo_NN` de versiones
+anteriores) de ejecuciones anteriores de los formatos que se generan (`stale_volume_files`).
 
 ### 2.7.1 Grafo de conocimiento (`graph.py`, 1.7.0)
 
@@ -452,10 +474,14 @@ no admite los contadores de página de WeasyPrint, por eso no hay «Página X de
 Antes todo el libro vivía en memoria y la app se cerraba (OutOfMemoryError o cierre del
 proceso de Chromium) con webs grandes. Desde la 1.7.4:
 
-- **Presupuesto** (`MemoryBudget`, `MemoryGuard.configure`): al empezar cada archivado
-  se mide la RAM libre del sistema (`ActivityManager.MemoryInfo.availMem`) y el montón de
-  Java libre. Presupuesto = mín(1 GB, ⅓ del montón libre, ¼ de la RAM libre; ⅛ en móviles
-  con poca RAM), mínimo 16 MB. El registro lo muestra.
+- **Reserva de trabajo y presupuesto** (`MemoryBudget`, `MemoryGuard.configure`, 1.8.0):
+  al empezar cada archivado se mide la RAM libre del sistema
+  (`ActivityManager.MemoryInfo.availMem`). Reserva = mín(3 GB, ½ de la RAM libre; ¼ en
+  móviles con poca RAM; ⅛ si `lowMemory`), mínimo 64 MB. Presupuesto del contenido en el
+  montón = mín(reserva, ⅓ del montón libre), mínimo 16 MB. `MemoryBudget.pdfVolume` fija el
+  tamaño de los volúmenes PDF según la reserva (≥2 GB: 300 MB/500 capítulos; ≥1 GB:
+  150/300; ≥512 MB: 100/200; si no, 60/120). `MemoryGuard.release` la vuelve a medir entre
+  volúmenes y la baja si el sistema va más justo. El registro lo muestra.
 - **Páginas en disco** (`PageStore`, `pages.jsonl`): cada página se escribe en cuanto se
   extrae (una línea JSON); en memoria solo hay los desplazamientos y una caché LRU dentro
   del presupuesto, que se vacía con `onTrimMemory`. Es una `List<Page>`: los fascículos son
@@ -468,7 +494,7 @@ proceso de Chromium) con webs grandes. Desde la 1.7.4:
   memoria; el tipo se detecta con los primeros bytes.
 - **EPUB** (capítulos e imágenes a trozos), **HTML del PDF** (`writePdfHtml`) y **.zip del
   grafo** se escriben por partes.
-- **PDF**: fascículos de como mucho 150 MB y 300 capítulos en el móvil; las imágenes de más
+- **PDF**: volúmenes del tamaño que marca `MemoryBudget.pdfVolume`; las imágenes de más
   de 1600 px o 1,5 MB se sustituyen por copias reducidas (`.pdf_media/`, decodificadas con
   `inSampleSize`).
 - **Visión**: las imágenes se reducen a 1024 px antes de pasarlas a LiteRT-LM.
@@ -480,9 +506,16 @@ proceso de Chromium) con webs grandes. Desde la 1.7.4:
 - **Almacenamiento (1.7.5)**: `JobRequest.storageLimitMb` (5120 MB) limita la carpeta de
   cada web. `CrawlOptions.maxStorageMb` × `crawlStorageShare` (0,5) es el tope del rastreo:
   se mide la carpeta al empezar (`Storage.dirSize`) y se suma cada página y medio; al
-  pasarlo, o con menos de `minFreeDiskMb` (300) libres en el disco, el rastreo para
-  (`Crawler.storageFull`) y se encuaderna lo guardado. Cada fascículo se estima antes
+  pasarlo el rastreo hace una pausa (`Crawler.storageFull`), se encuaderna lo guardado, se
+  libera y sigue (archivado por partes); con menos de `minFreeDiskMb` (300) libres en el
+  disco para del todo. Cada volumen se estima antes
   (`Volumes.estimatePageBytes`) y se omite si no cabe; el grafo va sin `media/` si no cabe.
+  Desde 1.8.0, antes de empezar `MainActivity.checkStorageThenStart` comprueba el disco
+  con `Storage.reducedLimitMb`: si no caben los 5 GB más el margen de seguridad
+  (`Storage.safetyMargin`: máx(1 GB, 10 % del disco)), ofrece usar lo posible (libre +
+  carpeta − margen, mínimo 512 MB) con volúmenes de como mucho ⅙ de ese espacio
+  (`Storage.volumeMbFor`). El servicio no empieza si el disco no tiene `storageLimitMb`
+  (sin contar los libros ya hechos).
 
 ### 7.5 Compilar
 

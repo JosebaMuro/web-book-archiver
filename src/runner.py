@@ -53,6 +53,7 @@ class Options:
     insecure: bool = False
     volume_mb: float = 500
     index_order: bool = True
+    free_work: bool = True  # borrar media/ y el estado al terminar cada volumen
 
     def output_dir(self) -> Path:
         return output_dir_for(self.output_root or default_output_root(), self.url)
@@ -72,7 +73,8 @@ class Options:
         if self.prefix.strip():
             args += ["--prefix", self.prefix.strip()]
         for flag, on in (("--subdomains", self.subdomains), ("--no-av", self.no_av),
-                         ("--no-resume", self.restart), ("--insecure", self.insecure)):
+                         ("--no-resume", self.restart), ("--insecure", self.insecure),
+                         ("--conservar-trabajo", not self.free_work)):
             if on:
                 args.append(flag)
         if stop_file:

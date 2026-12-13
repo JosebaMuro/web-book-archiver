@@ -494,6 +494,52 @@ class MainActivity : Activity(), ArchiveJob.Listener {
             aiSummary = aiCheck.isChecked,
             browser = browserOptions(),
         )
+        checkStorageThenStart(request, url)
+
+    }
+
+    /**
+     * Cada web necesita 5 GB de espacio de trabajo. Si el móvil no los tiene libres, se
+     * ofrece usar el espacio disponible dejando un margen para que el sistema siga
+     * estable (como la reserva de RAM): funciona igual, por partes, con volúmenes más
+     * pequeños y más despacio.
+     */
+    private fun checkStorageThenStart(request: JobRequest, url: String) {
+        val root = ArchiveService.archivesRoot(this)
+        val S = com.webbookarchiver.core.Storage
+        val reduced = if (request.storageLimitMb > 0) S.reducedLimitMb(request.storageLimitMb, root.usableSpace, root.totalSpace) else null
+        if (reduced == null) { launchJob(request, url); return }
+        val gb = { mb: Double -> "%.1f".format(mb / 1024) }
+        val wanted = gb(request.storageLimitMb)
+        val freeGb = gb(root.usableSpace / 1048576.0)
+        val margin = gb(S.safetyMargin(root.totalSpace) / 1048576.0)
+        if (reduced <= 0.0) {
+            AlertDialog.Builder(this)
+                .setTitle("Falta almacenamiento")
+                .setMessage("Cada web necesita $wanted GB de espacio de trabajo y solo hay $freeGb GB libres " +
+                    "($margin GB se dejan siempre libres para que el móvil siga estable). Libera espacio y vuelve a intentarlo.")
+                .setPositiveButton("Aceptar", null)
+                .show()
+            return
+        }
+        val volumeMb = S.volumeMbFor(reduced, request.volumeMb)
+        AlertDialog.Builder(this)
+            .setTitle("Poco almacenamiento libre")
+            .setMessage("Cada web usa hasta $wanted GB y solo hay $freeGb GB libres.\n\n" +
+                "Puedes usar el espacio disponible: ${gb(reduced)} GB, dejando $margin GB libres para que el móvil siga estable.\n\n" +
+                "Ten en cuenta que:\n" +
+                "• Probablemente saldrán más volúmenes, más pequeños (de como mucho ${volumeMb.toInt()} MB).\n" +
+                "• Irá más despacio: si la web no cabe, se archiva por partes (encuaderna, borra lo descargado y sigue " +
+                "rastreando) hasta terminar, y cada volumen es una pasada más de EPUB, PDF y grafo.\n" +
+                "• Los libros terminados se quedan en el móvil y ocupan aparte.")
+            .setPositiveButton("Usar ${gb(reduced)} GB") { _, _ ->
+                launchJob(request.copy(storageLimitMb = reduced, volumeMb = volumeMb), url)
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun launchJob(request: JobRequest, url: String) {
         try {
             ArchiveService.start(this, request)
         } catch (e: Exception) {
