@@ -8,6 +8,7 @@
 -keep class com.webbookarchiver.app.ReaderActivity { <init>(); }
 -keep class com.webbookarchiver.app.BrowserActivity { <init>(); }
 -keep class com.webbookarchiver.app.GraphActivity { <init>(); }
+-keep class com.webbookarchiver.app.AvatarActivity { <init>(); }
 # JNI (native/wbllama_jni.cpp): los nombres de la clase, de sus métodos nativos
 # y de los métodos de retrollamada se buscan por nombre desde C++.
 -keep class com.webbookarchiver.core.llm.LlamaNative { *; }

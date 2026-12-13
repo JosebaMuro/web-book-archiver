@@ -134,6 +134,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--stop-file", default=None, help=argparse.SUPPRESS)  # lo usan la GUI y la TUI
     parser.add_argument("--gui", action="store_true", help="Abrir la interfaz gráfica (ventana)")
     parser.add_argument("--tui", action="store_true", help="Abrir la interfaz de terminal (menús a pantalla completa)")
+    parser.add_argument("--avatar", nargs="?", const="", metavar="EPUB",
+                        help="Abrir el avatar lector (lee en voz alta un libro EPUB; opcionalmente, el indicado)")
     parser.add_argument("-q", "--quiet", action="store_true", help="Mostrar solo errores y resultados")
     parser.add_argument("-V", "--version", action="version", version=f"{__app_name__} {__version__}")
     return parser
@@ -261,6 +263,14 @@ def main(argv: list[str] | None = None) -> int:
 
     def out(msg: str) -> None:
         print(msg, flush=True)
+
+    if args.avatar is not None:
+        from .launch import gui_available
+        if not gui_available():
+            print("error: el avatar necesita entorno gráfico (DISPLAY).", file=sys.stderr)
+            return EXIT_ERROR
+        from .avatar_gui import run_avatar
+        return run_avatar(Path(args.avatar).expanduser() if args.avatar else None)
 
     if args.gui or args.tui:
         from .launch import run_interface

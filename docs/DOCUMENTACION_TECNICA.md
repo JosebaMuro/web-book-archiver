@@ -678,3 +678,33 @@ Pruebas (`gradle :core:test`, ver `android/native/README.md`):
   `ChatRequest.thinkingBudget` → `ThinkingConfig`. `Reader` piensa con tope de 1024 tokens y,
   si la respuesta queda vacía, repite sin pensar. Resúmenes y relaciones del grafo, sin pensar
   (velocidad).
+
+### 7.9 Avatar al estilo de Muse (1.9.0)
+
+Muse (Meta) convierte cualquier imagen en un personaje que habla con la voz de la respuesta
+(modelo de difusión en sus servidores, sin API). Aquí se replica el mecanismo en local y ligero:
+
+- **Núcleo** (`core/avatar/`, sin Android): `Avatar.kt` (`AvatarSpec`, `Box` normalizado 0..1,
+  `FaceGeometry` para completar y corregir ojos/boca), `FaceLocator.kt` (Gemma 4 con visión
+  devuelve JSON `tipo/cara/ojo_izq/ojo_der/boca` en `[ymin,xmin,ymax,xmax]` 0..1000; también
+  acepta 0..1 y `{x,y,w,h}`; `manual()` a partir de 3 toques), `Speech.kt` (`SentenceChunker`
+  para hablar mientras se genera, `SpeechText` quita Markdown, `Expressions`, `Visemes` y
+  `MouthTrack`: forma de la boca por letra con transición suave) y `AvatarStore.kt` (varios
+  avatares en `files/avatares/<id>/`, `activo.txt`, import/export `.wbavatar` = ZIP con
+  `avatar.json` + imagen; nombres de entrada saneados, límite 20 MB).
+- **App**: `AvatarView` (deformación con `Canvas.drawBitmapMesh` 20×20: mandíbula, labios,
+  comisuras y cejas; interior de la boca con degradado al color de los labios; párpados con el
+  color de la piel; objetos con ojos y boca de dibujo; personaje integrado = libro; ~30 fps solo
+  mientras es visible), `AvatarSpeaker` (TextToSpeech; `onRangeStart` reinicia la pista de la boca
+  en cada palabra), `AvatarSession` (en `ReaderActivity` y `AiActivity`: tokens →
+  `Reasoning.StreamFilter` → frases → voz; vistas solo voz / junto / pantalla completa en un
+  `Dialog`), `AvatarActivity` (crear, colocar, voces, importar/exportar). Sin visión: detector
+  `android.media.FaceDetector`. Manifiesto: `<queries>` para TTS y reconocimiento de voz.
+- **Escritorio** (`src/avatar.py` = misma lógica y formato; `src/avatar_render.py` = dibujo con
+  Pillow: busto recortado, mandíbula desplazada con máscara suavizada, párpados, cejas, dibujo
+  animado; `src/tts.py` = SAPI 5 por PowerShell + C# con `SpeakProgress` por palabra en Windows,
+  `espeak-ng` en Linux con tiempo estimado, o solo subtítulos; `src/avatar_gui.py` = ventana Tk
+  que lee EPUB con `epub_chapters`). `--avatar [EPUB]`.
+- **Compatibilidad**: `tests/fixtures/avatar/ejemplo.wbavatar` lo importan las pruebas de los dos
+  lados (`tests/test_avatar.py` y `AvatarStoreTest`).
+

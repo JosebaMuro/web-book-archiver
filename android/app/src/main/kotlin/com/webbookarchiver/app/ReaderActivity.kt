@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.text.InputType
 import android.util.TypedValue
 import android.view.View
@@ -27,6 +28,7 @@ class ReaderActivity : Activity() {
     companion object {
         const val EXTRA_DIR = "carpeta"
         const val EXTRA_TITLE = "titulo"
+        private const val REQ_SPEECH = 50
 
         fun open(activity: Activity, siteDir: File, title: String) {
             activity.startActivity(
@@ -43,6 +45,7 @@ class ReaderActivity : Activity() {
     private lateinit var question: EditText
     private lateinit var chapters: Spinner
     private val buttons = mutableListOf<Button>()
+    private lateinit var avatar: AvatarSession
     @Volatile private var cancel = false
     @Volatile private var busy = false
 
@@ -81,10 +84,10 @@ class ReaderActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         }
         root.addView(question)
-        root.addView(button("Preguntar") {
-            val q = question.text.toString().trim()
-            if (q.isNotEmpty()) run { r, sink -> r.ask(q, sink) }
-        })
+        val askRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        askRow.addView(button("Preguntar") { askQuestion() })
+        askRow.addView(button("🎤 Hablar") { listen() })
+        root.addView(askRow)
 
         root.addView(label("Explicar un capítulo", bold = true, size = 16f))
         chapters = Spinner(this)
@@ -95,6 +98,10 @@ class ReaderActivity : Activity() {
         })
 
         root.addView(Button(this).apply { text = "Detener"; isAllCaps = false; setOnClickListener { stop() } })
+        // Avatar que lee las respuestas (como Muse): se elige en «Avatar…».
+        val avatarBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(avatarBox)
+        avatar = AvatarSession(this, avatarBox)
         output = TextView(this).apply {
             setTextIsSelectable(true)
             textSize = 15f
@@ -132,6 +139,40 @@ class ReaderActivity : Activity() {
         }.start()
     }
 
+    private fun askQuestion() {
+        val q = question.text.toString().trim()
+        if (q.isNotEmpty()) run { r, sink -> r.ask(q, sink) }
+    }
+
+    /** Preguntar hablando: el reconocimiento de voz del sistema escribe la pregunta. */
+    private fun listen() {
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-ES")
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Pregunta al libro")
+        try {
+            avatar.stop()
+            startActivityForResult(i, REQ_SPEECH)
+        } catch (_: Exception) {
+            android.widget.Toast.makeText(this, "Este móvil no tiene reconocimiento de voz.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("API de actividades clásica")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_SPEECH || resultCode != RESULT_OK) return
+        val text = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim() ?: return
+        if (text.isEmpty()) return
+        question.setText(text)
+        askQuestion()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::avatar.isInitialized) avatar.reload()
+    }
+
     private fun updateInfo() {
         val first = try { engine.router.candidatesFor(engine.config.readingModel).firstOrNull()?.publicId } catch (_: Exception) { null }
         info.text = "${pages.size} capítulos. IA: FreeLLMAPI integrado, perfil «${engine.config.readingModel}» " +
@@ -147,6 +188,7 @@ class ReaderActivity : Activity() {
     private fun stop() {
         cancel = true
         engine.local.cancel()
+        if (::avatar.isInitialized) avatar.stop()
     }
 
     private fun run(task: (Reader, com.webbookarchiver.core.llm.TokenSink) -> Reader.Answer) {
@@ -155,11 +197,15 @@ class ReaderActivity : Activity() {
         setBusy(true)
         cancel = false
         output.text = "Pensando…"
+        avatar.begin()
         val t0 = System.currentTimeMillis()
         Thread({
             var first = true
+            var streamed = false
             val tail = try {
                 val a = task(r) { piece ->
+                    streamed = true
+                    avatar.token(piece)
                     runOnUiThread {
                         if (first) { output.text = ""; first = false }
                         output.append(piece)
@@ -167,12 +213,15 @@ class ReaderActivity : Activity() {
                     !cancel
                 }
                 runOnUiThread { if (first) output.text = a.text } // proveedor sin streaming
+                avatar.end(a.text, streamed)
                 val secs = (System.currentTimeMillis() - t0) / 1000.0
                 val src = if (a.sources.isNotEmpty()) "\nFragmentos usados: " + a.sources.map { it.chapter }.distinct().joinToString(", ") { "cap. $it" } else ""
                 "\n\n— ${a.model} · %.1f s$src".format(secs)
             } catch (e: Exception) {
+                avatar.fail()
                 "\n\n✗ ${e.message}"
             } catch (e: OutOfMemoryError) {
+                avatar.fail()
                 "\n\n✗ El libro es demasiado grande para la memoria del móvil."
             }
             runOnUiThread {
@@ -186,6 +235,7 @@ class ReaderActivity : Activity() {
 
     override fun onDestroy() {
         stop()
+        if (::avatar.isInitialized) avatar.release()
         super.onDestroy()
     }
 }

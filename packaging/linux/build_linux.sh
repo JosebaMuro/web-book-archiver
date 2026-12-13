@@ -55,7 +55,7 @@ Architecture: $ARCH_DEB
 Maintainer: Joseba <noreply@users.noreply.github.com>
 Installed-Size: $INSTALLED_KB
 Depends: libc6 (>= 2.35), fontconfig, libx11-6, libxft2, libxss1
-Recommends: fonts-dejavu-core, libnss3, libnspr4, libatk1.0-0, libatk-bridge2.0-0, libcups2, libdrm2, libxkbcommon0, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libgbm1, libasound2 | libasound2t64
+Recommends: espeak-ng, fonts-dejavu-core, libnss3, libnspr4, libatk1.0-0, libatk-bridge2.0-0, libcups2, libdrm2, libxkbcommon0, libxcomposite1, libxdamage1, libxfixes3, libxrandr2, libgbm1, libasound2 | libasound2t64
 Homepage: https://github.com/JosebaMuro
 Description: Archiva sitios web en EPUB y PDF para lectura offline
  Web Book Archiver rastrea sitios web clásicos o modernos (SSR, SPA,

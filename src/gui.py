@@ -81,6 +81,8 @@ class ArchiverWindow:
         m_file.add_command(label="Salir", command=self._on_close)
         bar.add_cascade(label="Archivo", menu=m_file)
         m_tools = tk.Menu(bar, tearoff=False)
+        m_tools.add_command(label="Avatar lector (leer libros en voz alta)…", command=self._open_avatar)
+        m_tools.add_separator()
         m_tools.add_command(label="Instalar Chromium (webs con JavaScript)", command=self._install_browser)
         bar.add_cascade(label="Herramientas", menu=m_tools)
         m_help = tk.Menu(bar, tearoff=False)
@@ -240,6 +242,17 @@ class ArchiverWindow:
         if self.v_title.get().strip():
             args += ["--title", self.v_title.get().strip()]
         self._launch(args, "Regenerando libros…", stoppable=False)
+
+    def _open_avatar(self, book: Path | None = None) -> None:
+        try:
+            from .avatar_gui import AvatarWindow
+        except ImportError as e:  # Pillow sin soporte de Tk
+            messagebox.showerror(__app_name__, f"El avatar no está disponible: {e}")
+            return
+        if book is None and self.last_output is not None:
+            books = sorted(Path(self.last_output).glob("*.epub")) if Path(self.last_output).is_dir() else []
+            book = books[0] if books else None
+        AvatarWindow(self.root, book=book)
 
     def _install_browser(self) -> None:
         self._launch(["--install-browser"], "Descargando Chromium…", stoppable=False)

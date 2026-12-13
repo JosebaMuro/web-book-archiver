@@ -32,7 +32,9 @@ datas += [(os.path.join(ROOT, "src", "grafo_viewer.html"), "src")]  # visor del 
 hiddenimports = collect_submodules("playwright") + collect_submodules("textual") + [
     "selenium.webdriver", "selenium.webdriver.firefox.webdriver",
     "src.cli", "src.launch", "src.runner", "src.gui", "src.tui", "tkinter", "tkinter.ttk",
-    "tkinter.filedialog", "tkinter.messagebox"]
+    "tkinter.filedialog", "tkinter.messagebox", "tkinter.simpledialog",
+    # Avatar lector (--avatar y menú Herramientas): Pillow con Tk y la voz del sistema.
+    "src.avatar", "src.avatar_render", "src.avatar_gui", "src.tts", "PIL.ImageTk", "PIL._tkinter_finder"]
 
 a = Analysis(
     [os.path.join(ROOT, "main.py")],

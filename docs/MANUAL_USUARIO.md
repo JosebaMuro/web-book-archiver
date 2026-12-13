@@ -121,6 +121,7 @@ mismo y guardan los mismos ficheros:
 |---|---|---|
 | **Ventana (GUI)** | Acceso «Web Book Archiver» del menú Inicio / escritorio / menú de aplicaciones, doble clic en el `.exe` o el AppImage, o `web-book-archiver --gui` | La forma más cómoda. |
 | **Terminal (TUI)** | Acceso «Web Book Archiver (terminal)» o `web-book-archiver --tui` | Servidores por SSH o quien prefiera el teclado. |
+| **Avatar lector** | Ventana › Herramientas › Avatar lector, o `web-book-archiver --avatar [libro.epub]` | Escuchar un libro leído por tu avatar (ver 3.3). |
 | **Línea de comandos (CLI)** | `web-book-archiver https://ejemplo.com …` | Scripts y automatización (apartados 4 a 6). |
 
 ### 3.1 Ventana
@@ -204,6 +205,30 @@ casillas e Intro en la dirección empieza. Atajos: **Ctrl+R** archivar, **Ctrl+S
 funciona con el ratón.
 
 ---
+
+### 3.3 Avatar lector (1.9.0)
+
+Menú **Herramientas › Avatar lector** (o `web-book-archiver --avatar [libro.epub]`): un
+personaje lee en voz alta un libro EPUB, frase a frase, moviendo la boca al ritmo de la voz,
+parpadeando y cambiando de expresión (sonríe con las exclamaciones, inclina la cabeza con las
+preguntas, pone cara de pena con «lo siento»…). Es la misma idea que los avatares de Muse,
+pero todo se hace en el equipo, sin conexión.
+
+- **Abrir libro (EPUB)…**, elegir capítulo y **Leer**. Al terminar un capítulo sigue con el
+  siguiente. También puedes pegar un texto en el cuadro y pulsar «Leer». **Pantalla completa**
+  pone el avatar grande, cara a cara.
+- **Nuevo desde imagen…**: cualquier imagen sirve (foto, dibujo, animal u objeto). Si tiene
+  cara, haz clic en un ojo, en el otro y en la boca; si es un objeto, pulsa «Es un objeto» y
+  llevará ojos y boca de dibujo animado. Sin avatar propio se usa el personaje integrado (un libro).
+- **Importar… / Exportar…**: los avatares se guardan como archivo `.wbavatar` y sirven también en
+  la app Android (y al revés: un avatar creado en el móvil, donde la IA localiza la cara sola,
+  se importa en el ordenador).
+- **Voz**: en Windows, las voces del sistema (Configuración › Hora e idioma › Voz; se pueden
+  añadir voces en español). En Linux hace falta **espeak-ng** (`sudo apt install espeak-ng`; el
+  paquete .deb lo recomienda). Sin voz, el avatar lee con subtítulos. Velocidad y tono ajustables
+  (en Windows el tono no cambia).
+- Los avatares se guardan en `%APPDATA%\web-book-archiver\avatares` (Windows) o
+  `~/.local/share/web-book-archiver/avatares` (Linux).
 
 ## 4. Uso básico (línea de comandos)
 
@@ -626,3 +651,24 @@ detrás de una suscripción solo se archiva si inicias sesión con **tu** cuenta
 contenido con DRM (vídeo protegido, libros cifrados) no se puede guardar. Algunos
 proveedores (p. ej. Google) no permiten iniciar sesión dentro de apps; en ese caso usa
 el inicio de sesión con correo y contraseña de la propia web si lo ofrece.
+
+### 8.8 Avatar (1.9.0)
+
+Como en Muse, un personaje lee en voz alta las respuestas de la IA, con la boca sincronizada
+con la voz y gestos según lo que dice. Aparece en **Leer con IA** y en **Inteligencia artificial ›
+Probar**; se configura en **Inteligencia artificial › Avatar › Mi avatar…** (o en el botón «Avatar…»).
+
+- **Nuevo desde imagen…**: elige cualquier imagen (foto, dibujo, animal u objeto). Si tienes
+  Gemma 4 activo, la IA del móvil dice qué es y dónde están la cara, los ojos y la boca; si no,
+  se usa el detector de caras de Android. Si no hay cara, el objeto lleva ojos y boca de dibujo
+  animado. **Colocar a mano**: toca un ojo, el otro y la boca para corregirlo.
+- **Tres vistas**: solo voz, avatar junto a la conversación o pantalla completa (cara a cara, con
+  subtítulos). Botones «Silenciar/Hablar» y «Pantalla completa» junto al avatar.
+- **Voz**: las del motor de voz de Android (Ajustes › Sistema › Idioma › Salida de texto a voz;
+  allí se descargan más voces). Velocidad y tono ajustables. Empieza a hablar en cuanto llega la
+  primera frase de la respuesta.
+- **Preguntar hablando**: en «Leer con IA», el botón 🎤 Hablar usa el reconocimiento de voz del
+  móvil para escribir la pregunta y la envía.
+- **Varios avatares, importar y exportar**: puedes tener varios y cambiar de uno a otro. «Exportar…»
+  guarda un archivo `.wbavatar` (imagen, cara, voz y vista) que se importa en otro móvil o en la
+  versión de escritorio.
