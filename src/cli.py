@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
 import sys
@@ -15,7 +16,8 @@ from .graph import build_graph_files
 from .crawler import UniversalDomainCrawler
 from .runtime_env import configure_browsers, configure_fonts, restore_child_library_path
 from .urls import ensure_scheme, slugify, versioned_docs_prefix
-from .volumes import split_volumes, volume_stem, volume_title
+from .volumes import (VOLUME_SUFFIXES, media_last_use, remove_media, remove_work_data, split_volumes,
+                      stale_volume_files, volume_stem, volume_title)
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -105,12 +107,16 @@ def build_parser() -> argparse.ArgumentParser:
                         help="index: primero se hace un índice de URLs (sitemap y enlaces), se ordena por "
                              "ruta y se leen las páginas en ese orden (capítulos correlativos); crawl: "
                              "en el orden en que se encuentran los enlaces (index)")
-    parser.add_argument("--volume-mb", "--fasciculo-mb", dest="volume_mb", type=_non_negative_float, default=500,
-                        help="Partir EPUB y PDF en fascículos de como mucho estos MB (aprox.), sin cortar "
-                             "capítulos; 0 = un solo libro (500)")
-    parser.add_argument("--volume-chapters", "--fasciculo-capitulos", dest="volume_chapters",
+    parser.add_argument("--volume-mb", "--volumen-mb", "--fasciculo-mb", dest="volume_mb", type=_non_negative_float, default=500,
+                        help="Partir el trabajo en volúmenes (EPUB, PDF y grafo de cada uno, «<web> - volumen X de N») "
+                             "de como mucho estos MB (aprox.), sin cortar capítulos; 0 = un solo volumen (500)")
+    parser.add_argument("--volume-chapters", "--volumen-capitulos", "--fasciculo-capitulos", dest="volume_chapters",
                         type=_non_negative_int, default=0,
-                        help="Máximo de capítulos (páginas web) por fascículo; 0 = sin límite (0)")
+                        help="Máximo de capítulos (páginas web) por volumen; 0 = sin límite (0)")
+    parser.add_argument("--keep-work", "--conservar-trabajo", dest="keep_work", action="store_true",
+                        help="No borrar los datos de trabajo (media/ y crawl_state.json) al terminar cada "
+                             "volumen; hace falta para regenerar después con --rebuild. Por defecto se "
+                             "borran cuando el archivado termina (no si se detiene, para poder reanudar)")
     parser.add_argument("--title", default=None, help="Título personalizado para el libro")
     parser.add_argument("--author", default="Web Book Archiver", help="Autor que figurará en los metadatos del EPUB")
     parser.add_argument("--engine", choices=["auto", "browser", "firefox", "static"], default="auto",
@@ -152,6 +158,95 @@ def _configure_stdout() -> None:
             pass
 
 
+def _mb(n: int) -> str:
+    return f"{n / (1024 * 1024):.1f} MB"
+
+
+def _build_volumes(pages: list[dict], formats: set[str], out_dir: Path, safe_base: str,
+                   book_title: str, args, out, log, cleanup: bool) -> int:
+    """Genera el trabajo volumen a volumen: EPUB, PDF y grafo de cada parte, y
+    después borra lo que esa parte ya no necesita (media/ que no usan los volúmenes
+    siguientes) y libera su memoria antes de seguir con la siguiente. El número total
+    de volúmenes se fija al planificar, antes de empezar, para nombrar los ficheros
+    «<web> - volumen X de N». Los libros y grafos generados no se borran nunca."""
+    status = EXIT_OK
+    media_dir = out_dir / "media"
+    volumes = split_volumes(pages, media_dir, args.volume_mb, args.volume_chapters)
+    total = len(volumes)
+    if total > 1:
+        out(f"[i] El trabajo se reparte en {total} volúmenes "
+            f"(máx. {args.volume_mb:g} MB{f' y {args.volume_chapters} capítulos' if args.volume_chapters else ''} cada uno). "
+            "Cada volumen lleva su EPUB, PDF y grafo"
+            + (" y, al terminarlo, se borra lo que ya no hace falta." if cleanup else "."))
+    suffixes = tuple(s for s in VOLUME_SUFFIXES
+                     if ("epub" in formats and s == ".epub") or ("pdf" in formats and s == ".pdf")
+                     or ("graph" in formats and s not in (".epub", ".pdf")))
+    for old in stale_volume_files(out_dir, safe_base, suffixes):  # de una ejecución anterior
+        try:
+            old.unlink()
+        except OSError:
+            pass
+    last_use = media_last_use(volumes) if cleanup else {}
+    freed_total = 0
+    failed_any = False
+    first = 1
+    for i, vol in enumerate(volumes):
+        n = i + 1
+        last = first + len(vol) - 1
+        title = volume_title(book_title, n, total, first, last)
+        stem = volume_stem(safe_base, n, total)
+        tag = f" (volumen {n} de {total})" if total > 1 else ""
+        if total > 1:
+            out(f"[i] Volumen {n} de {total}: capítulos {first}–{last}")
+        ok = True
+        if "epub" in formats:
+            try:
+                epub_file = build_epub(vol, title, out_dir / f"{stem}.epub",
+                                       author=args.author, media_dir=media_dir)
+                out(f"[OK] EPUB generado: {epub_file}")
+            except Exception as exc:
+                out(f"[!] Error generando EPUB{tag}: {exc}")
+                ok = False
+        if "pdf" in formats:
+            try:
+                pdf_file = build_pdf(vol, title, out_dir, out_dir / f"{stem}.pdf")
+                out(f"[OK] PDF generado: {pdf_file}")
+            except Exception as exc:
+                out(f"[!] Error generando PDF con WeasyPrint{tag}: {exc}")
+                ok = False
+        if "graph" in formats:
+            try:
+                files = build_graph_files(vol, title, out_dir, stem, media_dir=media_dir)
+                out(f"[OK] Grafo de conocimiento generado: {files[0]}")
+                out(f"     También: {files[1].name}, {files[2].name} y {files[3].name} (con los archivos multimedia)")
+            except Exception as exc:
+                out(f"[!] Error generando el grafo{tag}: {exc}")
+                ok = False
+        if not ok:
+            status = EXIT_ERROR
+            failed_any = True
+        if cleanup and ok:
+            # Lo descargado que ya no usa ningún volumen pendiente sobra.
+            done = [name for name, j in last_use.items() if j == i]
+            freed = remove_media(media_dir, done)
+            freed_total += freed
+            for page in vol:  # libera la memoria de este volumen (texto y bloques)
+                page["blocks"] = []
+                page["links"] = []
+            if total > 1 and freed:
+                log(f"[i] Volumen {n} terminado: liberados {_mb(freed)} de datos de trabajo.")
+        gc.collect()
+        first = last + 1
+
+    if cleanup and not failed_any:
+        freed_total += remove_work_data(out_dir)
+        log(f"[i] Datos de trabajo borrados (media/, crawl_state.json): {_mb(freed_total)} liberados. "
+            "Para regenerar los libros con --rebuild usa --conservar-trabajo.")
+    elif cleanup and failed_any:
+        log("[i] Algún volumen falló: se conservan su media/ y crawl_state.json para regenerarlo con --rebuild.")
+    return status
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_stdout()
     configure_fonts()
@@ -177,6 +272,7 @@ def main(argv: list[str] | None = None) -> int:
 
     out_dir = Path(args.output).expanduser().resolve()
 
+    crawler = None
     if args.rebuild:
         pages, start = _load_pages_from_state(out_dir)
         if not pages:
@@ -236,54 +332,13 @@ def main(argv: list[str] | None = None) -> int:
     domain_name = urlparse(start_url).netloc or "dominio"
     safe_base = slugify(domain_name)
     book_title = args.title or f"Archivo de {domain_name}"
-    status = EXIT_OK
 
     formats = args.format if isinstance(args.format, set) else _parse_formats(args.format)
-
-    volumes = split_volumes(pages, out_dir / "media", args.volume_mb, args.volume_chapters) \
-        if ("epub" in formats or "pdf" in formats) else [pages]
-    total = len(volumes)
-    if total > 1:
-        out(f"[i] El archivo se reparte en {total} fascículos "
-            f"(máx. {args.volume_mb:g} MB{f' y {args.volume_chapters} capítulos' if args.volume_chapters else ''} cada uno).")
-    for ext in ("epub", "pdf"):
-        if ext in formats:  # fascículos de una ejecución anterior que ya no corresponden
-            for old in out_dir.glob(f"{safe_base}_fasciculo_*.{ext}"):
-                try:
-                    old.unlink()
-                except OSError:
-                    pass
-    first = 1
-    for n, vol in enumerate(volumes, start=1):
-        last = first + len(vol) - 1
-        title = volume_title(book_title, n, total, first, last)
-        stem = volume_stem(safe_base, n, total)
-        if "epub" in formats:
-            try:
-                epub_file = build_epub(vol, title, out_dir / f"{stem}.epub",
-                                       author=args.author, media_dir=out_dir / "media")
-                out(f"[OK] EPUB generado: {epub_file}")
-            except Exception as exc:
-                out(f"[!] Error generando EPUB{f' (fascículo {n})' if total > 1 else ''}: {exc}")
-                status = EXIT_ERROR
-        if "pdf" in formats:
-            try:
-                pdf_file = build_pdf(vol, title, out_dir, out_dir / f"{stem}.pdf")
-                out(f"[OK] PDF generado: {pdf_file}")
-            except Exception as exc:
-                out(f"[!] Error generando PDF con WeasyPrint{f' (fascículo {n})' if total > 1 else ''}: {exc}")
-                status = EXIT_ERROR
-        first = last + 1
-
-    if "graph" in formats:
-        try:
-            files = build_graph_files(pages, book_title, out_dir, safe_base, media_dir=out_dir / "media")
-            out(f"[OK] Grafo de conocimiento generado: {files[0]}")
-            out(f"     También: {files[1].name}, {files[2].name} y {files[3].name} (con los archivos multimedia)")
-        except Exception as exc:
-            out(f"[!] Error generando el grafo: {exc}")
-            status = EXIT_ERROR
-
+    complete = not (crawler is not None and crawler.interrupted)
+    status = _build_volumes(pages, formats, out_dir, safe_base, book_title, args, out, log,
+                            cleanup=complete and not args.keep_work)
+    if crawler is not None and crawler.interrupted and not args.keep_work:
+        log("[i] Se conservan los datos de trabajo (media/ y crawl_state.json) para poder reanudar.")
     return status
 
 

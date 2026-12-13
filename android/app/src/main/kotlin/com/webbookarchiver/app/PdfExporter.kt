@@ -65,8 +65,8 @@ object PdfExporter {
                     // Si el motor de Chromium se queda sin memoria, se informa del error
                     // en vez de dejar que Android cierre la app entera.
                     override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
-                        error = "el motor de impresión se quedó sin memoria con este fascículo " +
-                            "(prueba con fascículos más pequeños)"
+                        error = "el motor de impresión se quedó sin memoria con este volumen " +
+                            "(prueba con volúmenes más pequeños)"
                         try { view.destroy() } catch (_: Exception) {}
                         if (webView === view) webView = null
                         latch.countDown()

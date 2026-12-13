@@ -59,8 +59,20 @@ class MemoryTest {
     fun budgetIsBoundedAndUsesSystemRam() {
         val b = MemoryBudget.compute(8L shl 30, lowRam = false)
         assertTrue(b in (16L shl 20)..MemoryBudget.MAX_BYTES)
-        assertTrue(MemoryBudget.compute(200L shl 20, lowRam = false) <= 50L shl 20)
-        assertTrue(MemoryBudget.compute(200L shl 20, lowRam = true) <= 25L shl 20)
+        assertTrue(MemoryBudget.compute(200L shl 20, lowRam = false) <= 100L shl 20)
+        assertTrue(MemoryBudget.compute(200L shl 20, lowRam = true) <= 64L shl 20)
+    }
+
+    @Test
+    fun workReserveIsAtMostThreeGbAndFollowsFreeRam() {
+        assertEquals(3L shl 30, MemoryBudget.reserve(12L shl 30, lowRam = false))
+        assertEquals(2L shl 30, MemoryBudget.reserve(4L shl 30, lowRam = false))
+        assertEquals(1L shl 30, MemoryBudget.reserve(4L shl 30, lowRam = true))
+        assertEquals(512L shl 20, MemoryBudget.reserve(4L shl 30, lowRam = false, lowMemory = true))
+        assertEquals(64L shl 20, MemoryBudget.reserve(32L shl 20, lowRam = false))
+        assertEquals(300.0 to 500, MemoryBudget.pdfVolume(3L shl 30))
+        assertEquals(150.0 to 300, MemoryBudget.pdfVolume(1L shl 30))
+        assertEquals(60.0 to 120, MemoryBudget.pdfVolume(100L shl 20))
     }
 
     @Test

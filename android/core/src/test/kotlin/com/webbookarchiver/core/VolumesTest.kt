@@ -31,7 +31,37 @@ class VolumesTest {
 
     @Test fun names() {
         assertEquals("web", Volumes.stem("web", 1, 1))
-        assertEquals("web_fasciculo_03", Volumes.stem("web", 3, 16))
-        assertEquals("T — Fascículo 2 de 3 (capítulos 11–20)", Volumes.title("T", 2, 3, 11, 20))
+        assertEquals("web - volumen 3 de 16", Volumes.stem("web", 3, 16))
+        assertEquals("T — Volumen 2 de 3 (capítulos 11–20)", Volumes.title("T", 2, 3, 11, 20))
+    }
+
+    @Test fun mediaLastUseAndStaleFiles() {
+        val vols = listOf(listOf(page(0, img = "a.png"), page(1, img = "b.png")), listOf(page(2, img = "a.png")), listOf(page(3)))
+        assertEquals(mapOf("a.png" to 1, "b.png" to 0), Volumes.mediaLastUse(vols))
+        val dir = Files.createTempDirectory("vol").toFile()
+        for (n in listOf("web - volumen 1 de 3.pdf", "web - volumen 2 de 3.grafo.zip", "web_fasciculo_01.epub",
+            "web.epub", "web - copia.pdf", "otra - volumen 1 de 2.pdf")) File(dir, n).writeText("x")
+        assertEquals(listOf("web - volumen 1 de 3.pdf", "web - volumen 2 de 3.grafo.zip", "web_fasciculo_01.epub"),
+            Volumes.staleFiles(dir, "web").map { it.name })
+        File(dir, "web - volumen 4 de.epub").writeText("x")
+        assertEquals(4, Volumes.staleFiles(dir, "web").size)
+        File(dir, "media").mkdirs(); File(dir, "media/a.png").writeBytes(ByteArray(10))
+        assertEquals(10L, Volumes.removeMedia(File(dir, "media"), listOf("a.png", "no.png")))
+    }
+
+    @Test fun partsAreRenamedWhenTheTotalIsKnown() {
+        val dir = Files.createTempDirectory("vol").toFile()
+        for (n in listOf("web - volumen 1 de.pdf", "web - volumen 1 de.grafo.zip", "web - volumen 2 de.pdf", "web - volumen 10 de.epub", "nota.txt"))
+            File(dir, n).writeText(n)
+        File(dir, "media").mkdirs(); File(dir, "media/a.png").writeBytes(ByteArray(10))
+        assertEquals(96L, Volumes.outputBytes(dir, "web"))
+        val names = Volumes.finishNames(dir, "web", 10).map { it.name }
+        assertEquals(listOf("web - volumen 1 de 10.grafo.zip", "web - volumen 1 de 10.pdf",
+            "web - volumen 10 de 10.epub", "web - volumen 2 de 10.pdf"), names)
+        assertEquals("web - volumen 2 de.pdf", File(dir, "web - volumen 2 de 10.pdf").readText())
+        val one = Files.createTempDirectory("vol").toFile()
+        File(one, "web - volumen 1 de.pdf").writeText("x")
+        assertEquals(listOf("web.pdf"), Volumes.finishNames(one, "web", 1).map { it.name })
+        assertEquals("T — Volumen 3 (capítulos 5–9)", Volumes.partTitle("T", 3, 5, 9))
     }
 }

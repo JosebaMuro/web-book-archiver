@@ -57,11 +57,91 @@ object Volumes {
     }
 
     fun title(bookTitle: String, index: Int, total: Int, first: Int, last: Int): String =
-        if (total <= 1) bookTitle else "$bookTitle — Fascículo $index de $total (capítulos $first–$last)"
+        if (total <= 1) bookTitle else "$bookTitle — Volumen $index de $total (capítulos $first–$last)"
 
-    fun stem(base: String, index: Int, total: Int): String {
-        if (total <= 1) return base
-        val width = maxOf(2, total.toString().length)
-        return base + "_fasciculo_" + index.toString().padStart(width, '0')
+    /** Nombre (sin extensión) de los ficheros de un volumen: «web - volumen 2 de 5». */
+    fun stem(base: String, index: Int, total: Int): String =
+        if (total <= 1) base else "$base - volumen $index de $total"
+
+    /** Ficheros de un volumen (libros y grafo). */
+    val SUFFIXES = listOf(".epub", ".pdf", ".grafo.html", ".grafo.json", ".graphml", ".grafo.zip")
+    private val VOLUME_RE = Regex(" - volumen \\d+ de( \\d+)?")
+    private val PART_RE = Regex(" - volumen (\\d+) de")
+    private val FASCICLE_RE = Regex("_fasciculo_\\d+")
+
+    /**
+     * Volúmenes (o fascículos de versiones anteriores) de una ejecución anterior en
+     * [dir] con alguno de [suffixes]: ya no corresponden al trabajo nuevo.
+     */
+    fun staleFiles(dir: File, base: String, suffixes: List<String> = SUFFIXES): List<File> =
+        dir.listFiles()?.filter { f ->
+            if (!f.isFile || !f.name.startsWith(base)) return@filter false
+            val suffix = suffixes.firstOrNull { f.name.endsWith(it) } ?: return@filter false
+            val rest = f.name.substring(base.length, f.name.length - suffix.length)
+            VOLUME_RE.matches(rest) || FASCICLE_RE.matches(rest)
+        }?.sortedBy { it.name } ?: emptyList()
+
+    /**
+     * Nombre provisional de un volumen cuando aún no se sabe cuántos habrá (el archivado
+     * va por partes porque la web no cabe en el espacio de trabajo): «web - volumen 3 de».
+     * Al terminar, [finishNames] los renombra todos de golpe a «web - volumen 3 de N».
+     */
+    fun partStem(base: String, index: Int): String = "$base - volumen $index de"
+
+    fun partTitle(bookTitle: String, index: Int, first: Int, last: Int): String =
+        "$bookTitle — Volumen $index (capítulos $first–$last)"
+
+    /** Ficheros finales o provisionales de los volúmenes de [base] en [dir] (libros y grafos). */
+    fun outputFiles(dir: File, base: String): List<File> =
+        dir.listFiles()?.filter { f ->
+            if (!f.isFile || !f.name.startsWith(base)) return@filter false
+            val suffix = SUFFIXES.firstOrNull { f.name.endsWith(it) } ?: return@filter false
+            val rest = f.name.substring(base.length, f.name.length - suffix.length)
+            rest.isEmpty() || VOLUME_RE.matches(rest)
+        }?.sortedBy { it.name } ?: emptyList()
+
+    /** Bytes de los libros y grafos ya generados (no cuentan como espacio de trabajo). */
+    fun outputBytes(dir: File, base: String): Long = outputFiles(dir, base).sumOf { it.length() }
+
+    /**
+     * Al terminar un archivado por partes: «web - volumen 3 de.pdf» pasa a ser
+     * «web - volumen 3 de N.pdf» (o «web.pdf» si solo hubo uno). Devuelve los ficheros
+     * finales de los volúmenes, en orden.
+     */
+    fun finishNames(dir: File, base: String, total: Int): List<File> {
+        for (f in dir.listFiles() ?: emptyArray()) {
+            if (!f.isFile || !f.name.startsWith(base)) continue
+            val suffix = SUFFIXES.firstOrNull { f.name.endsWith(it) } ?: continue
+            val m = PART_RE.matchEntire(f.name.substring(base.length, f.name.length - suffix.length)) ?: continue
+            val n = m.groupValues[1].toInt()
+            val target = File(dir, (if (total <= 1) base else stem(base, n, total)) + suffix)
+            if (target.exists()) target.delete()
+            f.renameTo(target)
+        }
+        return outputFiles(dir, base)
+    }
+
+    /** Ficheros de media/ que usa una página (imágenes, audio, vídeo). */
+    fun mediaNames(page: Page): Set<String> =
+        page.blocks.mapNotNullTo(HashSet()) { b -> b.path?.takeIf { it.isNotEmpty() }?.substringAfterLast('/') }
+
+    /**
+     * Para cada fichero de media/, el último volumen (desde 0) que lo usa: después de
+     * generar ese volumen ya se puede borrar. Lee las páginas una vez (de disco).
+     */
+    fun mediaLastUse(volumes: List<List<Page>>): Map<String, Int> {
+        val last = HashMap<String, Int>()
+        volumes.forEachIndexed { i, vol -> for (p in vol) for (n in mediaNames(p)) last[n] = i }
+        return last
+    }
+
+    /** Borra esos ficheros de [mediaDir]; devuelve los bytes liberados. */
+    fun removeMedia(mediaDir: File, names: Collection<String>): Long {
+        var freed = 0L
+        for (n in names) {
+            val f = File(mediaDir, n)
+            if (f.isFile) { val len = f.length(); if (f.delete()) freed += len }
+        }
+        return freed
     }
 }

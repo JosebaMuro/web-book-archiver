@@ -82,8 +82,15 @@ class CrawlerTest {
         assertTrue(c.storageFull)
         assertFalse(c.interrupted)
         assertTrue(pages.size in 1..2)
-        assertTrue(logs.any { "límite de almacenamiento" in it })
+        assertTrue(logs.any { "espacio de trabajo" in it })
         assertTrue(Storage.dirSize(tmp) > 0)
+        // Archivado por partes: lo ya hecho deja de contar y el rastreo sigue donde iba.
+        val before = pages.size
+        c.finishedBytes = { Storage.dirSize(tmp) }
+        c.continueAfterFreeing()
+        val more = StaticFetcher().use { c.crawl(it) }
+        assertTrue(more.size > before)
+        assertEquals(more.map { it.url }.distinct().size, more.size)
     }
 
     @Test

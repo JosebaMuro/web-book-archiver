@@ -5,37 +5,73 @@ import java.io.File
 import java.io.RandomAccessFile
 
 /**
- * Límite de memoria para el contenido de los archivos (páginas, texto, imágenes).
- * Se calcula al empezar cada archivado ([configure]) a partir de la RAM libre del
- * sistema en ese momento y del montón de Java que Android da a la app, dejando
- * margen para el sistema y el resto de la app; nunca pasa de 1 GB. Lo que no
- * cabe se queda en disco.
+ * Memoria de trabajo del archivado. Al empezar cada trabajo ([configure]) se evalúa
+ * cuánta RAM puede usarse sin poner en riesgo el sistema y se fija una **reserva de
+ * trabajo** de como mucho 3 GB: la mitad de la RAM libre en ese momento (una cuarta
+ * parte en móviles con poca RAM, una octava si Android ya avisa de memoria baja). De
+ * esa reserva sale:
+ * - el presupuesto para el contenido de los archivos en el montón de Java ([bytes],
+ *   además como mucho un tercio del montón libre: lo que no cabe se queda en disco);
+ * - el tamaño de cada volumen PDF ([pdfVolume]), que maqueta el motor de impresión
+ *   de Chromium fuera del montón de Java.
  */
 object MemoryBudget {
-    const val MAX_BYTES = 1L shl 30
+    /** Tope de la reserva de trabajo (3 GB). */
+    const val RESERVE_MAX_BYTES = 3L shl 30
+    const val MAX_BYTES = RESERVE_MAX_BYTES
     private const val MIN_BYTES = 16L shl 20
+    private const val MIN_RESERVE = 64L shl 20
 
     @Volatile private var configured: Long? = null
+    @Volatile private var configuredReserve: Long? = null
 
-    /** Presupuesto vigente en bytes. */
+    /** Presupuesto vigente para el contenido en el montón de Java, en bytes. */
     val bytes: Long
         get() = configured ?: compute(null, false)
 
-    /**
-     * Fija el presupuesto. [systemAvailBytes]: RAM libre del sistema al arrancar
-     * (ActivityManager.MemoryInfo.availMem); [lowRam]: móvil con poca memoria.
-     */
-    fun configure(systemAvailBytes: Long?, lowRam: Boolean): Long =
-        compute(systemAvailBytes, lowRam).also { configured = it }
+    /** Reserva de trabajo vigente (RAM que el archivado se permite usar), en bytes. */
+    val reserve: Long
+        get() = configuredReserve ?: reserve(null, false)
 
-    /** Calcula el presupuesto sin fijarlo. */
-    fun compute(systemAvailBytes: Long?, lowRam: Boolean): Long {
+    /**
+     * Fija la reserva y el presupuesto. [systemAvailBytes]: RAM libre del sistema al
+     * arrancar (ActivityManager.MemoryInfo.availMem); [lowRam]: móvil con poca memoria;
+     * [lowMemory]: Android ya avisa de memoria baja.
+     */
+    fun configure(systemAvailBytes: Long?, lowRam: Boolean, lowMemory: Boolean = false): Long {
+        configuredReserve = reserve(systemAvailBytes, lowRam, lowMemory)
+        return compute(systemAvailBytes, lowRam, lowMemory).also { configured = it }
+    }
+
+    /** Reserva de trabajo segura para el sistema, de como mucho 3 GB. */
+    fun reserve(systemAvailBytes: Long?, lowRam: Boolean, lowMemory: Boolean = false): Long {
+        if (systemAvailBytes == null || systemAvailBytes <= 0) return MIN_RESERVE.coerceAtLeast(available() / 3)
+        val share = when {
+            lowMemory -> 8
+            lowRam -> 4
+            else -> 2
+        }
+        return (systemAvailBytes / share).coerceIn(MIN_RESERVE, RESERVE_MAX_BYTES)
+    }
+
+    /** Calcula el presupuesto para el contenido sin fijarlo. */
+    fun compute(systemAvailBytes: Long?, lowRam: Boolean, lowMemory: Boolean = false): Long {
         // Del montón de Java, como mucho un tercio de lo que queda libre (el resto es
         // para la interfaz, el WebView, la IA y los picos al encuadernar).
         var b = available() / 3
-        // De la RAM libre del sistema, una cuarta parte (una octava en móviles con poca RAM).
-        if (systemAvailBytes != null && systemAvailBytes > 0) b = minOf(b, systemAvailBytes / if (lowRam) 8 else 4)
+        if (systemAvailBytes != null && systemAvailBytes > 0) b = minOf(b, reserve(systemAvailBytes, lowRam, lowMemory))
         return b.coerceIn(MIN_BYTES, MAX_BYTES)
+    }
+
+    /**
+     * Tamaño máximo de un volumen PDF (MB estimados y capítulos) según la reserva:
+     * con más RAM de trabajo, volúmenes más grandes (y menos).
+     */
+    fun pdfVolume(reserveBytes: Long = reserve): Pair<Double, Int> = when {
+        reserveBytes >= 2L shl 30 -> 300.0 to 500
+        reserveBytes >= 1L shl 30 -> 150.0 to 300
+        reserveBytes >= 512L shl 20 -> 100.0 to 200
+        else -> 60.0 to 120
     }
 
     /** Memoria que aún puede pedir la app (montón máximo menos lo ocupado). */

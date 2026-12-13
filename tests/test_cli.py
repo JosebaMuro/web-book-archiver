@@ -35,7 +35,7 @@ def test_end_to_end_static_epub_and_pdf(site_url, tmp_path, capsys):
 
 def test_rebuild_from_state(site_url, tmp_path):
     assert main([site_url + "/", "-o", str(tmp_path), "-d", "0", "--engine", "static", "-q",
-                 "--format", "epub"]) == EXIT_OK
+                 "--format", "epub", "--conservar-trabajo"]) == EXIT_OK
     for f in tmp_path.glob("*.epub"):
         f.unlink()
     assert main(["--rebuild", "-o", str(tmp_path), "--format", "epub", "-q"]) == EXIT_OK
@@ -49,3 +49,10 @@ def test_rebuild_without_state(tmp_path):
 def test_no_content(site_url, tmp_path):
     assert main([site_url + "/spa.html", "-o", str(tmp_path), "-d", "0", "--engine", "static",
                  "--max-depth", "0", "-q"]) == EXIT_NO_CONTENT
+
+
+def test_work_data_removed_after_run(site_url, tmp_path):
+    assert main([site_url + "/", "-o", str(tmp_path), "-d", "0", "--engine", "static", "-q",
+                 "--format", "epub"]) == EXIT_OK
+    assert list(tmp_path.glob("*.epub"))
+    assert not (tmp_path / "crawl_state.json").exists() and not (tmp_path / "media").exists()

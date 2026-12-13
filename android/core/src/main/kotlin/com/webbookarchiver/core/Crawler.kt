@@ -108,6 +108,18 @@ class Crawler(
     /** Bytes que ocupa la carpeta (se mide al empezar y se suma lo que se escribe). */
     private var storageUsed = 0L
 
+    /**
+     * Bytes de la carpeta que no son espacio de trabajo (libros y grafos ya generados):
+     * no cuentan en el límite. Lo fija quien encuaderna por partes.
+     */
+    var finishedBytes: () -> Long = { 0L }
+
+    /**
+     * Tras encuadernar lo guardado y borrar lo descargado, el rastreo puede seguir:
+     * se vuelve a medir el espacio en la siguiente llamada a [crawl].
+     */
+    fun continueAfterFreeing() { storageFull = false }
+
     /** Bytes que aún se pueden escribir durante el rastreo, o null sin límite. */
     private fun storageLeft(): Long? {
         val byLimit = storageLimit?.let { it - storageUsed }
@@ -121,9 +133,9 @@ class Crawler(
         if (left > 0) return true
         storageFull = true
         val why = if (storageLimit != null && storageUsed >= storageLimit)
-            "se alcanzó el límite de almacenamiento del rastreo (${storageLimit / (1024 * 1024)} MB; el resto queda para los libros)"
+            "se llenó el espacio de trabajo del rastreo (${storageLimit / (1024 * 1024)} MB; el resto queda para encuadernar)"
         else "queda poco espacio libre en el dispositivo"
-        log("[!] Se para el rastreo: $why. Se encuadernan las páginas ya guardadas.")
+        log("[i] Pausa en el rastreo: $why. Se encuadernan las páginas ya guardadas.")
         return false
     }
     var engineUsed: String? = null
@@ -382,7 +394,7 @@ class Crawler(
 
         var attempts = 0
         var inProgress: Pair<String, Int>? = null
-        storageUsed = Storage.dirSize(outputDir)
+        storageUsed = maxOf(0L, Storage.dirSize(outputDir) - finishedBytes())
         // Evita bucles infinitos en webs sin contenido (sin límite si se recorre todo el dominio).
         val maxAttempts = if (unlimitedPages) Int.MAX_VALUE else maxPages * 10
         try {
