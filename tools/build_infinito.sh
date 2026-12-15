@@ -14,7 +14,7 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${1:?uso: build_infinito.sh linux|windows|android}"
 REPO="${INFINITO_REPO:-https://github.com/JosebaMuro/9000-tokens}"
 # Versión fijada: Infinito 1.10.0 / Infinito Avatares 1.10.0.a.
-REF="${INFINITO_REF:-deebcac6}"
+REF="${INFINITO_REF:-deebcac8fad4dddbea59b1900389be963c865843}"
 
 SRC="${INFINITO_SRC:-}"
 if [ -z "$SRC" ]; then
