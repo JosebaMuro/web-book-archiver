@@ -13,21 +13,36 @@ import java.util.zip.ZipOutputStream
  * de ellos activo. Se pueden exportar e importar como archivo .wbavatar (un ZIP
  * con avatar.json y la imagen), el mismo formato en Android y en el escritorio.
  */
-class AvatarStore(val root: File) {
+class AvatarStore(val root: File, infinitoRoot: File? = null) {
     data class Entry(val id: String, val dir: File, val spec: AvatarSpec)
+
+    /** Avatares de Infinito Avatares: el editor integrado los guarda aquí (INFINITO_HOME/avatares). */
+    val infinitoRoot: File = infinitoRoot ?: File(root.parentFile, "infinito/avatares")
 
     private val activeFile get() = File(root, "activo.txt")
 
-    fun list(): List<Entry> =
-        (root.listFiles()?.filter { it.isDirectory && File(it, AvatarSpec.FILE).isFile } ?: emptyList())
-            .sortedBy { it.name }
-            .map { Entry(it.name, it, AvatarSpec.load(it)) }
+    fun dirOf(id: String): File = if (id.startsWith(INFINITO)) File(infinitoRoot, id.removePrefix(INFINITO)) else File(root, id)
+
+    fun idOf(dir: File): String = if (dir.parentFile == infinitoRoot) INFINITO + dir.name else dir.name
+
+    fun list(): List<Entry> {
+        val own = (root.listFiles()?.filter { it.isDirectory && File(it, AvatarSpec.FILE).isFile } ?: emptyList())
+            .sortedBy { it.name }.map { Entry(it.name, it, AvatarSpec.load(it)) }
+        val inf = (infinitoRoot.listFiles()?.filter { it.isDirectory && File(it, AvatarSpec.FILE).isFile } ?: emptyList())
+            .sortedBy { it.name }.map { Entry(INFINITO + it.name, it, AvatarSpec.load(it)) }.filter { it.spec.muse != null }
+        return own + inf
+    }
+
+    /** Cambia cuando se crea, borra o edita un avatar (para recargar la lista). */
+    fun signature(): List<Pair<String, Long>> = listOf(root, infinitoRoot).flatMap { base ->
+        (base.listFiles() ?: emptyArray()).mapNotNull { d -> File(d, AvatarSpec.FILE).takeIf { it.isFile }?.let { it.path to it.lastModified() } }
+    }.sortedBy { it.first }
 
     fun activeId(): String? = runCatching { activeFile.readText().trim() }.getOrNull()
-        ?.takeIf { it.isNotEmpty() && File(File(root, it), AvatarSpec.FILE).isFile }
+        ?.takeIf { it.isNotEmpty() && File(dirOf(it), AvatarSpec.FILE).isFile }
 
     /** El avatar activo; si no hay ninguno, el personaje integrado (sin carpeta). */
-    fun active(): Entry? = activeId()?.let { id -> File(root, id).let { Entry(id, it, AvatarSpec.load(it)) } }
+    fun active(): Entry? = activeId()?.let { id -> dirOf(id).let { Entry(id, it, AvatarSpec.load(it)) } }
 
     fun activeSpec(): Pair<AvatarSpec, File> = active()?.let { it.spec to it.dir } ?: (AvatarSpec() to root)
 
@@ -48,6 +63,11 @@ class AvatarStore(val root: File) {
     }
 
     fun save(dir: File, spec: AvatarSpec) {
+        if (spec.muse != null) {
+            // El avatar.json es de Infinito: WBA solo guarda aparte su voz y su vista.
+            File(dir, Muse.VOICE_FILE).writeText(spec.voiceJson().toString(2))
+            return
+        }
         AvatarSpec.save(dir, spec)
         // Quitar imágenes antiguas que ya no usa.
         dir.listFiles()?.filter { it.isFile && it.name != AvatarSpec.FILE && it.name != spec.image && !it.name.endsWith(".tmp") }
@@ -55,12 +75,13 @@ class AvatarStore(val root: File) {
     }
 
     fun delete(id: String) {
-        File(root, id).deleteRecursively()
+        dirOf(id).deleteRecursively()
         if (activeId() == null) setActive(null)
     }
 
     /** Escribe el avatar [dir] como .wbavatar. */
     fun export(dir: File, out: OutputStream) {
+        if (Muse.load(dir) != null) return Muse.export(dir, out)
         val spec = AvatarSpec.load(dir)
         ZipOutputStream(out).use { zip ->
             zip.putNextEntry(ZipEntry(AvatarSpec.FILE))
@@ -80,7 +101,33 @@ class AvatarStore(val root: File) {
      * la entrada creada. La voz se guarda tal cual: si no existe en este equipo se
      * usa la predeterminada.
      */
-    fun import(input: InputStream): Entry {
+    fun import(input: InputStream, tmp: File = File(root, ".importando")): Entry {
+        // Se mira primero qué es: un paquete de Infinito/Muse o un .wbavatar.
+        val buffered = java.io.BufferedInputStream(input, 1 shl 16)
+        val f = File(tmp.parentFile ?: root, tmp.name + ".zip")
+        f.parentFile?.mkdirs()
+        try {
+            f.outputStream().use { buffered.copyTo(it) }
+            val names = ArrayList<String>()
+            var manifest: String? = null
+            ZipInputStream(f.inputStream()).use { zip ->
+                while (true) {
+                    val e = zip.nextEntry ?: break
+                    names += e.name
+                    if (e.name.substringAfterLast('/') == AvatarSpec.FILE && manifest == null) manifest = String(readLimited(zip, 1_000_000))
+                }
+            }
+            if (Muse.looksLikePack(names, manifest)) {
+                val dirs = f.inputStream().use { Muse.importZip(it, infinitoRoot, tmp) }
+                return Entry(INFINITO + dirs.first().name, dirs.first(), AvatarSpec.load(dirs.first()))
+            }
+            return f.inputStream().use { importWb(it) }
+        } finally {
+            f.delete()
+        }
+    }
+
+    private fun importWb(input: InputStream): Entry {
         var json: JSONObject? = null
         val images = HashMap<String, ByteArray>()
         ZipInputStream(input).use { zip ->
@@ -115,6 +162,7 @@ class AvatarStore(val root: File) {
 
     companion object {
         const val EXTENSION = "wbavatar"
+        const val INFINITO = "infinito:"
         const val MAX_IMAGE_BYTES = 20_000_000
         val IMAGE_EXT = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
 

@@ -122,6 +122,16 @@ class AiConfig(context: Context) : RouterConfig {
     override fun preferLocal(): Boolean = prefs.getBoolean("preferirLocal", false)
     fun setPreferLocal(v: Boolean) = prefs.edit().putBoolean("preferirLocal", v).apply()
 
+    // ------------------------------------------------------------ imágenes (poses de avatares)
+    /** URL de tu propio servidor local de imágenes (sd-server, LocalAI…); vacío = el motor del APK. */
+    var imagesLocalUrl: String
+        get() = prefs.getString("imagenesServidorLocal", "") ?: ""
+        set(v) = prefs.edit().putString("imagenesServidorLocal", v).apply()
+    /** Probar primero lo local para las poses (por defecto sí: no gasta cuota ni datos). */
+    var imagesPreferLocal: Boolean
+        get() = prefs.getBoolean("imagenesPreferirLocal", true)
+        set(v) = prefs.edit().putBoolean("imagenesPreferirLocal", v).apply()
+
     /** "auto" puede usar el modelo local (si hay uno). */
     var localInAuto: Boolean
         get() = chain().none { it.providerId == ChainEntry.LOCAL && !it.enabled }

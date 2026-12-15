@@ -13,3 +13,12 @@ android/graphics/Insets.right
 android/graphics/Insets.bottom
 android/os/Build.SOC_MANUFACTURER
 android/os/Build.SOC_MODEL
+# MusePlayer.kt (avatares animados de Infinito Avatares): detrás de "if (Build.VERSION.SDK_INT >= 28)".
+android/graphics/ImageDecoder.createSource(Ljava/io/File;)Landroid/graphics/ImageDecoder$Source;
+android/graphics/drawable/AnimatedImageDrawable
+android/graphics/ImageDecoder.decodeDrawable(Landroid/graphics/ImageDecoder$Source;)Landroid/graphics/drawable/Drawable;
+android/graphics/drawable/AnimatedImageDrawable.setRepeatCount(I)V
+android/graphics/drawable/AnimatedImageDrawable.registerAnimationCallback(Landroid/graphics/drawable/Animatable2$AnimationCallback;)V
+android/graphics/drawable/AnimatedImageDrawable.clearAnimationCallbacks()V
+android/graphics/drawable/AnimatedImageDrawable.start()V
+android/graphics/drawable/AnimatedImageDrawable.stop()V

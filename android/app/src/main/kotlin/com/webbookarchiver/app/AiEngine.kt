@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.webbookarchiver.core.llm.ApiServer
+import com.webbookarchiver.core.llm.ImageRouter
+import com.webbookarchiver.core.llm.LocalImageEngine
 import com.webbookarchiver.core.llm.LazyLocalModel
 import com.webbookarchiver.core.llm.LocalModel
 import com.webbookarchiver.core.llm.ModelCatalog
@@ -38,6 +40,12 @@ object AiEngine {
         private set
     lateinit var router: Router
         private set
+    /** Imágenes (poses de los avatares de Infinito Avatares): motor local, FreeLLMAPI o Gemini. */
+    lateinit var images: ImageRouter
+        private set
+    /** Motor local de imágenes (stable-diffusion.cpp del APK o tu servidor local). */
+    lateinit var localImages: SdLocalEngine
+        private set
 
     @Synchronized
     fun init(context: Context): AiEngine {
@@ -64,6 +72,9 @@ object AiEngine {
             log = { log("[IA] $it") },
         )
         router = Router(config, local)
+        val sd = SdLocalEngine(app, config)
+        localImages = sd
+        images = ImageRouter(config, sd, preferLocal = { config.imagesPreferLocal })
         return this
     }
 
@@ -104,7 +115,7 @@ object AiEngine {
     fun startServer(): Boolean {
         if (server?.isRunning == true) return true
         return try {
-            val s = ApiServer(router, config.apiToken, config.apiPort, config.apiLan) { log("[API] $it") }
+            val s = ApiServer(router, config.apiToken, config.apiPort, config.apiLan, { log("[API] $it") }, images)
             s.start()
             server = s
             serverError = null

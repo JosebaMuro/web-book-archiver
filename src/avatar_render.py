@@ -313,3 +313,166 @@ class AvatarRenderer:
         d.rounded_rectangle(r, rad, fill=(63, 111, 181))
         d.rounded_rectangle((r[0], r[1], r[0] + side * 0.1, r[3]), rad, fill=(48, 90, 160))
         return r
+
+
+# ---------------------------------------------------------------------- avatares animados
+def ffmpeg_path() -> str | None:
+    """ffmpeg para leer los clips MP4/WebM (el mismo que usa Infinito Avatares para crearlos)."""
+    import os
+    import shutil
+
+    env = os.environ.get("INFINITO_FFMPEG")
+    if env and Path(env).is_file():
+        return env
+    return shutil.which("ffmpeg")
+
+
+class Clip:
+    """Fotogramas de un clip ya escalados a la vista, con su duración en ms."""
+
+    def __init__(self, frames: list[Image.Image], durations: list[float]) -> None:
+        self.frames = frames or [Image.new("RGB", (8, 8), BG)]
+        self.durations = [max(d, 20.0) for d in durations] or [100.0]
+        self.total = sum(self.durations)
+
+    def at(self, elapsed: float, loop: bool = True) -> tuple[Image.Image, bool]:
+        """Fotograma en ``elapsed`` ms; True si (sin bucle) ya terminó."""
+        if not loop and elapsed >= self.total:
+            return self.frames[-1], True
+        e = elapsed % self.total
+        for f, d in zip(self.frames, self.durations):
+            if e < d:
+                return f, False
+            e -= d
+        return self.frames[-1], False
+
+
+def _fit(img: Image.Image, size: tuple[int, int]) -> Image.Image:
+    W, H = size
+    img = img.convert("RGBA")
+    scale = min(W / img.width, H / img.height)
+    dw, dh = max(1, int(img.width * scale)), max(1, int(img.height * scale))
+    canvas = Image.new("RGB", (W, H), BG)
+    small = img.resize((dw, dh), Image.LANCZOS)
+    canvas.paste(small, ((W - dw) // 2, (H - dh) // 2), small)
+    return canvas
+
+
+MAX_FRAMES = 240
+
+
+def load_clip(path: Path, size: tuple[int, int]) -> Clip | None:
+    """GIF/WebP animados con Pillow; MP4/WebM/MOV con ffmpeg (si no hay, None)."""
+    import subprocess
+    import sys
+
+    ext = path.suffix.lower()
+    if ext in (".gif", ".webp", ".png"):
+        try:
+            im = Image.open(path)
+            frames, durs = [], []
+            for i in range(min(getattr(im, "n_frames", 1), MAX_FRAMES)):
+                im.seek(i)
+                frames.append(_fit(im, size))
+                durs.append(float(im.info.get("duration") or 66))
+            return Clip(frames, durs)
+        except (OSError, EOFError, ValueError):
+            return None
+    ff = ffmpeg_path()
+    if ff is None:
+        return None
+    side = min(size)
+    try:
+        flags = 0x08000000 if sys.platform.startswith("win") else 0
+        r = subprocess.run([ff, "-v", "error", "-i", str(path), "-t", "16", "-vf",
+                            f"fps=15,scale={side}:{side}:force_original_aspect_ratio=decrease,"
+                            f"pad={side}:{side}:(ow-iw)/2:(oh-ih)/2:color=0x181a20",
+                            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                           capture_output=True, timeout=60, creationflags=flags)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    n = side * side * 3
+    data = r.stdout
+    frames = [_fit(Image.frombytes("RGB", (side, side), data[i:i + n]), size)
+              for i in range(0, min(len(data), n * MAX_FRAMES) - n + 1, n)]
+    return Clip(frames, [1000 / 15] * len(frames)) if frames else None
+
+
+class MuseRenderer:
+    """Avatar de Infinito Avatares: un clip por estado, como en Muse.
+
+    Mismas llamadas que AvatarRenderer (``frame``, ``set_expression``), más
+    ``set_state``: «idle» en reposo, «working» mientras lee, estados propios
+    (``x-<id>``) cuando la frase dice sus palabras clave, «waking» al abrir y
+    «milestone_level_up» al terminar. Sin boca sincronizada: el clip ya se mueve.
+    """
+
+    def __init__(self, spec: AvatarSpec, folder: Path, size: tuple[int, int]) -> None:
+        self.spec = spec
+        self.pack = spec.muse
+        self.folder = folder
+        self.size = size
+        self.expression = "NEUTRAL"
+        self.base_state = "idle"
+        self.state = "waking"
+        self.since = None
+        self._cache: dict[str, Clip | None] = {}
+        self.dst = (0, 0, size[0], size[1])
+        self.base = None
+        if spec.image:
+            try:
+                self.base = _fit(Image.open(folder / spec.image), size)
+            except OSError:
+                self.base = None
+        self.missing_video = False
+
+    def _clip(self, state: str) -> Clip | None:
+        rel = self.pack.clip(state) if self.pack else None
+        if rel is None:
+            return None
+        if rel not in self._cache:
+            if len(self._cache) >= 4:  # pocas en memoria: cada clip son decenas de MB
+                self._cache.pop(next(iter(self._cache)))
+            c = load_clip(self.folder / rel, self.size)
+            if c is None and Path(rel).suffix.lower() in (".mp4", ".webm", ".m4v", ".mov"):
+                self.missing_video = True
+            self._cache[rel] = c
+        return self._cache[rel]
+
+    def set_state(self, state: str, now: float, once: bool | None = None) -> None:
+        """Cambia de clip. ``once``: se ve una vez y vuelve al estado de fondo."""
+        from .muse import ONCE
+
+        once = state in ONCE or state.startswith("x-") if once is None else once
+        if once:
+            self.state, self.since = state, now
+        else:
+            self.base_state = state
+            if self.state not in ONCE and not self.state.startswith("x-"):
+                self.state, self.since = state, now
+
+    def speaking(self, sentence: str, now: float) -> None:
+        mood = self.pack.mood_for(sentence) if self.pack else None
+        self.set_state("working", now)
+        if mood:
+            self.set_state(mood, now, once=True)
+
+    def set_expression(self, e: str, now: float) -> None:
+        self.expression = e
+        if e == "NEUTRAL":
+            self.set_state("idle", now)
+
+    def frame(self, now: float, mouth: tuple[float, float] = (0.0, 0.5)) -> Image.Image:
+        if self.since is None:
+            self.since = now
+        clip = self._clip(self.state)
+        if clip is None and self.state != self.base_state:
+            self.state, self.since = self.base_state, now
+            clip = self._clip(self.state)
+        if clip is None:
+            return self.base or Image.new("RGB", self.size, BG)
+        once = self.state != self.base_state
+        img, done = clip.at(now - self.since, loop=not once)
+        if done:
+            self.state, self.since = self.base_state, now
+        return img

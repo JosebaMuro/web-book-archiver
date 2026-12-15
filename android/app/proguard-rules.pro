@@ -9,6 +9,8 @@
 -keep class com.webbookarchiver.app.BrowserActivity { <init>(); }
 -keep class com.webbookarchiver.app.GraphActivity { <init>(); }
 -keep class com.webbookarchiver.app.AvatarActivity { <init>(); }
+-keep class com.webbookarchiver.app.InfinitoEditorActivity { <init>(); }
+-keepclassmembers class com.webbookarchiver.app.InfinitoEditorActivity$Bridge { @android.webkit.JavascriptInterface <methods>; }
 # JNI (native/wbllama_jni.cpp): los nombres de la clase, de sus métodos nativos
 # y de los métodos de retrollamada se buscan por nombre desde C++.
 -keep class com.webbookarchiver.core.llm.LlamaNative { *; }

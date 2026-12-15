@@ -12,7 +12,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.os.SystemClock
 import android.view.MotionEvent
-import android.view.View
+import android.widget.FrameLayout
 import com.webbookarchiver.core.avatar.AvatarKind
 import com.webbookarchiver.core.avatar.AvatarSpec
 import com.webbookarchiver.core.avatar.Box
@@ -38,12 +38,33 @@ import kotlin.random.Random
  * - Objeto (o el personaje integrado, un libro): la imagen se estira y encoge
  *   al hablar y lleva ojos y boca de dibujo animado.
  */
-class AvatarView(context: Context) : View(context) {
+class AvatarView(context: Context) : FrameLayout(context) {
+
+    init { setWillNotDraw(false) }
+
+    /** Avatar animado de Infinito Avatares (clips por estado), si lo es. */
+    private var muse: MusePlayer? = null
 
     /** Forma de la boca en cada instante (la da la voz). */
     var mouth: (Long) -> MouthShape = { MouthShape.REST }
     var expression: Expression = Expression.NEUTRAL
-        set(v) { if (field != v) { field = v; exprSince = SystemClock.uptimeMillis() } }
+        set(v) {
+            if (field != v) {
+                field = v
+                exprSince = SystemClock.uptimeMillis()
+                muse?.setState(when (v) {
+                    Expression.THINKING -> "waiting_for_subagents"
+                    Expression.NEUTRAL, Expression.SORRY -> "idle"
+                    else -> "working"
+                })
+            }
+        }
+
+    /** Una frase que dice el avatar (los animados cambian de clip con sus palabras clave). */
+    fun speaking(text: String) { muse?.speaking(text) }
+
+    /** Fin de una respuesta o de un libro: «¡hecho!» en los avatares animados. */
+    fun milestone() { muse?.setState("milestone_level_up") }
 
     /** Modo de colocación: imagen entera, sin animar, y cada toque devuelve un punto (0..1). */
     var editMode = false
@@ -83,8 +104,10 @@ class AvatarView(context: Context) : View(context) {
     fun setAvatar(spec: AvatarSpec, dir: File) {
         this.spec = spec
         this.dir = dir
+        muse?.dispose()
+        muse = spec.muse?.let { MusePlayer(this, it, dir) }
         source?.recycle()
-        source = spec.image?.let { loadBitmap(File(dir, it)) }
+        source = if (muse == null) spec.image?.let { loadBitmap(File(dir, it)) } else null
         rebuild()
     }
 
@@ -100,7 +123,10 @@ class AvatarView(context: Context) : View(context) {
         null
     }
 
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) = rebuild()
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        muse?.onSizeChanged()
+        rebuild()
+    }
 
     private fun rebuild() {
         crop?.let { if (it !== source) it.recycle() }
@@ -184,11 +210,18 @@ class AvatarView(context: Context) : View(context) {
         source?.recycle()
         crop = null
         source = null
+        muse?.dispose()
+        muse = null
     }
 
     // ------------------------------------------------------------------ dibujo
     override fun onDraw(canvas: Canvas) {
         val now = SystemClock.uptimeMillis()
+        muse?.let { m ->
+            m.draw(canvas)
+            if (isShown) postInvalidateDelayed(33)
+            return
+        }
         if (editMode) { drawEdit(canvas); return }
         val m = mouth(now)
         val t = now / 1000f

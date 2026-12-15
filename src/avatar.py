@@ -25,6 +25,9 @@ from bisect import bisect_right
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from . import muse
+from .muse import MusePack, load_pack, load_voice, save_voice
+
 AVATAR_FILE = "avatar.json"
 EXTENSION = "wbavatar"
 MAX_IMAGE_BYTES = 20_000_000
@@ -102,10 +105,18 @@ class AvatarSpec:
     pitch: float = 1.0
     view: str = "SIDE"
     speak: bool = True
+    # Avatar animado de Infinito Avatares (clips por estado); None = avatar de WBA.
+    muse: "MusePack | None" = None
 
     @property
     def builtin(self) -> bool:
-        return self.image is None
+        return self.image is None and self.muse is None
+
+    def voice_json(self) -> dict:
+        d: dict = {"velocidad": self.rate, "tono": self.pitch, "vista": self.view, "hablar": self.speak}
+        if self.voice:
+            d["voz"] = self.voice
+        return d
 
     def to_json(self) -> dict:
         d: dict = {"version": 1, "nombre": self.name}
@@ -150,6 +161,10 @@ class AvatarSpec:
 
     @staticmethod
     def load(folder: Path) -> "AvatarSpec":
+        pack = load_pack(folder)
+        if pack is not None:
+            v = AvatarSpec.from_json(load_voice(folder))
+            return replace(v, name=pack.name, image=pack.still, kind="OBJECT", muse=pack)
         try:
             spec = AvatarSpec.from_json(json.loads((folder / AVATAR_FILE).read_text(encoding="utf-8")))
         except (OSError, ValueError):
@@ -255,30 +270,64 @@ class Entry:
     spec: AvatarSpec
 
 
+INFINITO = "infinito:"
+
+
 @dataclass
 class AvatarStore:
     root: Path = field(default_factory=default_root)
+    # Avatares de Infinito Avatares (el editor integrado los guarda aquí).
+    infinito_root: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.infinito_root is None:
+            self.infinito_root = muse.infinito_home(self.root) / "avatares"
 
     @property
     def _active_file(self) -> Path:
         return self.root / "activo.txt"
 
+    def folder_of(self, ident: str) -> Path:
+        if ident.startswith(INFINITO):
+            return self.infinito_root / ident[len(INFINITO):]
+        return self.root / ident
+
     def list(self) -> list[Entry]:
-        if not self.root.is_dir():
-            return []
-        dirs = sorted(d for d in self.root.iterdir() if d.is_dir() and (d / AVATAR_FILE).is_file())
-        return [Entry(d.name, d, AvatarSpec.load(d)) for d in dirs]
+        out = []
+        for base, prefix in ((self.root, ""), (self.infinito_root, INFINITO)):
+            if base.is_dir():
+                for d in sorted(base.iterdir()):
+                    if d.is_dir() and (d / AVATAR_FILE).is_file():
+                        spec = AvatarSpec.load(d)
+                        if prefix and spec.muse is None:
+                            continue
+                        out.append(Entry(prefix + d.name, d, spec))
+        return out
+
+    def signature(self) -> tuple:
+        """Cambia cuando se crea, borra o edita un avatar (para recargar la lista)."""
+        sig = []
+        for base in (self.root, self.infinito_root):
+            if base.is_dir():
+                for d in sorted(base.iterdir()):
+                    m = d / AVATAR_FILE
+                    if m.is_file():
+                        sig.append((str(m), m.stat().st_mtime_ns))
+        return tuple(sig)
 
     def active_id(self) -> str | None:
         try:
             ident = self._active_file.read_text(encoding="utf-8").strip()
         except OSError:
             return None
-        return ident if ident and (self.root / ident / AVATAR_FILE).is_file() else None
+        return ident if ident and (self.folder_of(ident) / AVATAR_FILE).is_file() else None
 
     def active(self) -> Entry | None:
         ident = self.active_id()
-        return Entry(ident, self.root / ident, AvatarSpec.load(self.root / ident)) if ident else None
+        if not ident:
+            return None
+        folder = self.folder_of(ident)
+        return Entry(ident, folder, AvatarSpec.load(folder))
 
     def set_active(self, ident: str | None) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -297,6 +346,10 @@ class AvatarStore:
         return folder
 
     def save(self, folder: Path, spec: AvatarSpec) -> None:
+        if spec.muse is not None:
+            # El avatar.json es de Infinito: WBA solo guarda aparte su voz y su vista.
+            save_voice(folder, spec.voice_json())
+            return
         spec.save(folder)
         for f in folder.iterdir():
             if f.is_file() and f.name not in (AVATAR_FILE, spec.image) and not f.name.endswith(".tmp"):
@@ -305,12 +358,15 @@ class AvatarStore:
     def delete(self, ident: str) -> None:
         import shutil
 
-        shutil.rmtree(self.root / ident, ignore_errors=True)
+        shutil.rmtree(self.folder_of(ident), ignore_errors=True)
         if self.active_id() is None:
             self.set_active(None)
 
     def export(self, folder: Path, out) -> None:
-        """Escribe el avatar de ``folder`` como .wbavatar en ``out`` (ruta o fichero binario)."""
+        """Escribe el avatar de ``folder`` como .wbavatar (o .zip de Infinito si es animado)."""
+        if load_pack(folder) is not None:
+            muse.export_pack(folder, out)
+            return
         spec = AvatarSpec.load(folder)
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr(AVATAR_FILE, json.dumps(spec.to_json(), ensure_ascii=False, indent=2))
@@ -318,13 +374,20 @@ class AvatarStore:
                 z.write(folder / spec.image, spec.image)
 
     def import_(self, src) -> Entry:
-        """Añade un .wbavatar (ruta, bytes o fichero binario) a la colección."""
+        """Añade un .wbavatar o un paquete de Infinito Avatares (.zip) a la colección.
+
+        De un paquete con varios avatares devuelve el primero (los demás quedan añadidos)."""
         if isinstance(src, (bytes, bytearray)):
             src = io.BytesIO(src)
         try:
             z = zipfile.ZipFile(src)
         except zipfile.BadZipFile as e:
             raise ValueError("No es un avatar de Web Book Archiver.") from e
+        if muse.is_pack_zip(z):
+            with z:
+                folders = muse.import_zip(z, self.infinito_root)
+            f = folders[0]
+            return Entry(INFINITO + f.name, f, AvatarSpec.load(f))
         data: dict | None = None
         images: dict[str, bytes] = {}
         total = 0

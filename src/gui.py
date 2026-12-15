@@ -82,6 +82,7 @@ class ArchiverWindow:
         bar.add_cascade(label="Archivo", menu=m_file)
         m_tools = tk.Menu(bar, tearoff=False)
         m_tools.add_command(label="Avatar lector (leer libros en voz alta)…", command=self._open_avatar)
+        m_tools.add_command(label="Infinito Avatares (crear avatares animados)…", command=self._open_infinito)
         m_tools.add_separator()
         m_tools.add_command(label="Instalar Chromium (webs con JavaScript)", command=self._install_browser)
         bar.add_cascade(label="Herramientas", menu=m_tools)
@@ -253,6 +254,17 @@ class ArchiverWindow:
             books = sorted(Path(self.last_output).glob("*.epub")) if Path(self.last_output).is_dir() else []
             book = books[0] if books else None
         AvatarWindow(self.root, book=book)
+
+    def _open_infinito(self) -> None:
+        try:
+            from .avatar import AvatarStore
+            from .muse import open_editor, shared_editor
+            ed = shared_editor(AvatarStore().root)
+            if ed.exe is None:
+                raise FileNotFoundError("este paquete no lleva Infinito Avatares")
+            open_editor(ed)
+        except (ImportError, OSError, RuntimeError, TimeoutError) as e:
+            messagebox.showerror(__app_name__, f"No se pudo abrir Infinito Avatares: {e}")
 
     def _install_browser(self) -> None:
         self._launch(["--install-browser"], "Descargando Chromium…", stoppable=False)

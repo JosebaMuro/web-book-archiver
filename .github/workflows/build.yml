@@ -27,6 +27,10 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b xvfb
       - run: pip install -r requirements-dev.txt
       - run: python -m playwright install --with-deps chromium
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - name: Infinito Avatares (para probar el editor integrado)
+        run: tools/build_infinito.sh linux
       - run: xvfb-run -a python -m pytest -q
 
   linux:
@@ -48,8 +52,14 @@ jobs:
       - name: geckodriver (motor Firefox) dentro del paquete
         env: { GH_TOKEN: "${{ github.token }}" }
         run: tools/fetch_geckodriver.sh linux
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - name: Infinito Avatares y motor local de imágenes (stable-diffusion.cpp) dentro del paquete
+        run: |
+          tools/build_infinito.sh linux
+          tools/build_sdcpp.sh linux
       - name: Paquetes Linux
-        env: { WBA_REQUIRE_GECKODRIVER: "1" }
+        env: { WBA_REQUIRE_GECKODRIVER: "1", WBA_REQUIRE_AVATARES: "1" }
         run: PYTHON=/tmp/venv/bin/python APPIMAGETOOL=/tmp/appimagetool APPIMAGE_RUNTIME=/tmp/runtime-x86_64 packaging/linux/build_linux.sh dist-packages
       - name: Prueba rápida
         run: |
@@ -59,6 +69,8 @@ jobs:
           sleep 1
           web-book-archiver http://127.0.0.1:8765/ -o /tmp/o -d 0 --engine static
           test -s /tmp/o/127_0_0_1_8765.pdf && test -s /tmp/o/127_0_0_1_8765.epub
+          "$(dpkg -L web-book-archiver | grep '/infinito/infinito-avatares$')" --version
+          "$(dpkg -L web-book-archiver | grep '/sdcpp/sd-server$')" --help | grep -q listen-port
       - name: Prueba de la ventana (GUI) y de la terminal (TUI)
         run: |
           export WBA_UI_SMOKE_URL=http://127.0.0.1:8765/
@@ -97,8 +109,15 @@ jobs:
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: tools/fetch_geckodriver.sh windows
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - name: Infinito Avatares y motor local de imágenes (stable-diffusion.cpp) dentro del paquete
+        shell: bash
+        run: |
+          tools/build_infinito.sh windows
+          tools/build_sdcpp.sh windows
       - name: PyInstaller (carpeta y exe único)
-        env: { WBA_REQUIRE_GECKODRIVER: "1" }
+        env: { WBA_REQUIRE_GECKODRIVER: "1", WBA_REQUIRE_AVATARES: "1" }
         shell: pwsh
         run: |
           pyinstaller packaging/web-book-archiver.spec --noconfirm --distpath dist
@@ -112,6 +131,10 @@ jobs:
           Start-Sleep 2
           dist-onefile\web-book-archiver.exe http://127.0.0.1:8765/ -o out -d 0 --engine static
           if (!(Test-Path out\127_0_0_1_8765.pdf)) { exit 1 }
+          $inf = Get-ChildItem dist\web-book-archiver -Recurse -Filter infinito-avatares.exe | Select-Object -First 1
+          $sd = Get-ChildItem dist\web-book-archiver -Recurse -Filter sd-server.exe | Select-Object -First 1
+          if (!$inf -or !$sd) { Write-Error "faltan Infinito Avatares o sd-server en el paquete"; exit 1 }
+          & $inf.FullName --version
       - name: Prueba de la ventana (GUI)
         shell: pwsh
         run: |

@@ -136,6 +136,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tui", action="store_true", help="Abrir la interfaz de terminal (menús a pantalla completa)")
     parser.add_argument("--avatar", nargs="?", const="", metavar="EPUB",
                         help="Abrir el avatar lector (lee en voz alta un libro EPUB; opcionalmente, el indicado)")
+    parser.add_argument("--avatares", action="store_true",
+                        help="Abrir Infinito Avatares (crear y editar avatares animados) en el navegador")
     parser.add_argument("-q", "--quiet", action="store_true", help="Mostrar solo errores y resultados")
     parser.add_argument("-V", "--version", action="version", version=f"{__app_name__} {__version__}")
     return parser
@@ -263,6 +265,26 @@ def main(argv: list[str] | None = None) -> int:
 
     def out(msg: str) -> None:
         print(msg, flush=True)
+
+    if args.avatares:
+        from .avatar import AvatarStore
+        from .muse import open_editor, shared_editor
+        ed = shared_editor(AvatarStore().root)
+        if ed.exe is None:
+            print("error: este paquete no lleva Infinito Avatares.", file=sys.stderr)
+            return EXIT_ERROR
+        try:
+            url = open_editor(ed)
+            print(f"Infinito Avatares: {url}\nDeja esta ventana abierta mientras lo usas. Ctrl+C para salir.", flush=True)
+            ed.proc.wait()
+        except KeyboardInterrupt:
+            pass
+        except (OSError, RuntimeError, TimeoutError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return EXIT_ERROR
+        finally:
+            ed.stop()
+        return 0
 
     if args.avatar is not None:
         from .launch import gui_available

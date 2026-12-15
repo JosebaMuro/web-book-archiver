@@ -11,3 +11,7 @@ salida_archivo/
 *.jks
 local.properties
 packaging/geckodriver/
+packaging/infinito/infinito-avatares
+packaging/infinito/infinito-avatares.exe
+packaging/sdcpp/sd-server
+packaging/sdcpp/sd-server.exe
