@@ -115,6 +115,8 @@ class AvatarActivity : Activity(), AvatarSpeaker.Listener {
         root.addView(info)
         root.addView(row(small("Nuevo desde imagen…") { pickImage() }, small("Importar…") { importAvatar() }, small("Exportar…") { exportAvatar() }))
         root.addView(row(small("Detectar cara") { redetect() }, small("Colocar a mano") { startPlacing() }, small("Borrar") { deleteAvatar() }))
+        root.addView(small("Crear y editar avatares animados (Infinito Avatares)…") { openInfinito() })
+        root.addView(small("IA para las poses (local, FreeLLMAPI, Google)…") { imageAi() })
 
         root.addView(label("Nombre"))
         name = EditText(this).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS }
@@ -162,6 +164,81 @@ class AvatarActivity : Activity(), AvatarSpeaker.Listener {
         })
     }
 
+    private var signature: Any? = null
+
+    override fun onResume() {
+        super.onResume()
+        // Avatares creados o cambiados en Infinito Avatares: recargar la lista.
+        val sig = store.signature()
+        if (signature != null && sig != signature) refreshList()
+        signature = sig
+    }
+
+    private fun openInfinito() {
+        if (!InfinitoEditorActivity.available(this)) {
+            Toast.makeText(this, "Infinito Avatares no está disponible en este dispositivo (solo móviles ARM de 64 bits).", Toast.LENGTH_LONG).show()
+            return
+        }
+        startActivity(Intent(this, InfinitoEditorActivity::class.java))
+    }
+
+    /** De dónde saca Infinito Avatares las poses: motor local, tu servidor local, FreeLLMAPI o Google. */
+    private fun imageAi() {
+        val ai = AiEngine.init(this)
+        val sd = ai.localImages
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0) }
+        val state = label("", 13f)
+        val dl = Button(this).apply { text = "Descargar SD-Turbo (2 GB)" }
+        val url = EditText(this).apply {
+            hint = "Tu servidor local (opcional): http://192.168.1.10:1234"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setText(ai.config.imagesLocalUrl)
+        }
+        val first = CheckBox(this).apply { text = "Probar primero lo local"; isChecked = ai.config.imagesPreferLocal }
+        fun refresh() {
+            state.text = when {
+                !sd.installed -> "Este móvil no puede usar el motor integrado (hace falta Android 9 y ARM de 64 bits). Puedes poner tu propio servidor local."
+                sd.model.isFile -> "Motor integrado listo (stable-diffusion.cpp · SD-Turbo). La primera pose tarda más mientras carga el modelo."
+                sd.downloader != null -> state.text
+                else -> "Motor integrado: falta el modelo SD-Turbo (2 GB, se descarga una vez; mejor con wifi)."
+            }
+            dl.isEnabled = sd.installed && !sd.model.isFile && sd.downloader == null
+        }
+        dl.setOnClickListener {
+            dl.isEnabled = false
+            state.text = "Descargando SD-Turbo…"
+            Thread({
+                var last = 0L
+                val err = try {
+                    sd.download { done, total ->
+                        val now = SystemClock.uptimeMillis()
+                        if (now - last > 500) {
+                            last = now
+                            runOnUiThread { state.text = "Descargando SD-Turbo… ${done * 100 / maxOf(total, 1)} %" }
+                        }
+                    }
+                    null
+                } catch (e: Exception) { e.message ?: e.toString() }
+                runOnUiThread {
+                    if (err != null) Toast.makeText(this, "No se pudo descargar el modelo: $err", Toast.LENGTH_LONG).show()
+                    refresh()
+                }
+            }, "descarga-sd").start()
+        }
+        box.addView(label("Infinito Avatares usa esta IA para dibujar las poses (botón IA del editor). Orden: lo local, tu FreeLLMAPI y Google AI Studio.", 13f))
+        box.addView(state); box.addView(dl); box.addView(url); box.addView(first)
+        val sources = ai.images.sources()
+        box.addView(label("Disponibles ahora: " + (sources.joinToString(" · ").ifEmpty { "ninguna" }) +
+            "\nTu FreeLLMAPI y la clave de Google se ponen en IA › Proveedores.", 12f))
+        refresh()
+        AlertDialog.Builder(this).setTitle("IA para las poses").setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Guardar") { _, _ ->
+                ai.config.imagesLocalUrl = url.text.toString().trim()
+                ai.config.imagesPreferLocal = first.isChecked
+            }
+            .setNegativeButton("Cerrar", null).show()
+    }
+
     override fun onPause() {
         saveName()
         super.onPause()
@@ -205,6 +282,8 @@ class AvatarActivity : Activity(), AvatarSpeaker.Listener {
         speak.isChecked = s.speak
         refreshVoices()
         info.text = when {
+            s.muse != null -> "Avatar animado de Infinito Avatares (${s.muse!!.animatedCount} estados animados): " +
+                "en reposo, pensando, hablando y «¡hecho!» al terminar. Se cambia en «Crear y editar avatares animados»."
             s.isBuiltIn -> "Personaje integrado. Elige «Nuevo desde imagen…» para crear el tuyo."
             s.kind == AvatarKind.FACE -> "Cara detectada" + (if (s.description.isNotBlank()) ": ${s.description}." else ".") +
                 " Si la boca o los ojos no están en su sitio, usa «Colocar a mano»."
@@ -249,6 +328,7 @@ class AvatarActivity : Activity(), AvatarSpeaker.Listener {
     private fun saveName() {
         val n = name.text.toString().trim()
         val e = current ?: return
+        if (spec.muse != null) return  // el nombre se cambia en Infinito Avatares
         if (n.isNotEmpty() && n != spec.name) {
             spec = spec.copy(name = n)
             store.save(e.dir, spec)
@@ -286,13 +366,13 @@ class AvatarActivity : Activity(), AvatarSpeaker.Listener {
         saveName()
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType("application/octet-stream")
-            .putExtra(Intent.EXTRA_TITLE, "${AvatarStore.slug(spec.name)}.${AvatarStore.EXTENSION}")
+            .putExtra(Intent.EXTRA_TITLE, "${AvatarStore.slug(spec.name)}.${if (spec.muse != null) "zip" else AvatarStore.EXTENSION}")
         try { startActivityForResult(i, REQ_EXPORT) } catch (_: Exception) { share(e) }
     }
 
     /** Sin selector de archivos: compartir el .wbavatar. */
     private fun share(e: AvatarStore.Entry) {
-        val f = File(cacheDir, "${AvatarStore.slug(e.spec.name)}.${AvatarStore.EXTENSION}")
+        val f = File(cacheDir, "${AvatarStore.slug(e.spec.name)}.${if (e.spec.muse != null) "zip" else AvatarStore.EXTENSION}")
         f.outputStream().use { store.export(e.dir, it) }
         Toast.makeText(this, "Avatar exportado en ${f.path}", Toast.LENGTH_LONG).show()
     }
@@ -313,7 +393,7 @@ class AvatarActivity : Activity(), AvatarSpeaker.Listener {
             REQ_IMAGE -> createFrom(uri)
             REQ_IMPORT -> Thread {
                 val msg = try {
-                    val e = contentResolver.openInputStream(uri)!!.use { store.import(it) }
+                    val e = contentResolver.openInputStream(uri)!!.use { store.import(it, File(cacheDir, "importando")) }
                     store.setActive(e.id)
                     "Avatar «${e.spec.name}» importado."
                 } catch (ex: Exception) {
@@ -418,6 +498,7 @@ class AvatarActivity : Activity(), AvatarSpeaker.Listener {
 
     private fun redetect() {
         val e = current ?: return
+        if (spec.muse != null) return
         val img = spec.image?.let { File(e.dir, it) } ?: return
         info.text = "Buscando la cara…"
         Thread {
@@ -430,7 +511,7 @@ class AvatarActivity : Activity(), AvatarSpeaker.Listener {
 
     // ------------------------------------------------------------------ colocación a mano
     private fun startPlacing() {
-        if (spec.image == null) return
+        if (spec.image == null || spec.muse != null) return
         taps.clear()
         preview.marks = emptyList()
         preview.editMode = true

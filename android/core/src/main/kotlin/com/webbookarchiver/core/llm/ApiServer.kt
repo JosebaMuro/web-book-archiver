@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  *  - GET  /health, GET /, GET /v1/models
  *  - POST /v1/chat/completions (JSON o streaming SSE)
+ *  - POST /v1/images/generations (si hay [ImageGenerator]; acepta "image" en base64 para editar)
  *
  * Autenticación: "Authorization: Bearer <token>" (también se acepta x-api-key).
  * Por defecto solo escucha en 127.0.0.1.
@@ -34,6 +35,8 @@ class ApiServer(
     private val port: Int = DEFAULT_PORT,
     private val lan: Boolean = false,
     private val log: (String) -> Unit = {},
+    /** Generación y edición de imágenes (/v1/images/generations); null = sin imágenes. */
+    private val images: ImageGenerator? = null,
 ) {
     companion object {
         const val DEFAULT_PORT = 3001
@@ -216,6 +219,38 @@ class ApiServer(
                 active.incrementAndGet()
                 try {
                     if (chatReq.stream) stream(chatReq, out) else complete(chatReq, out)
+                } finally {
+                    active.decrementAndGet()
+                }
+            }
+            path == "/v1/images/generations" || path == "/images/generations" -> {
+                if (req.method != "POST") return error(out, 405, "usa POST")
+                if (!authorized(req)) return error(out, 401, "token no válido", "authentication_error")
+                val gen = images ?: return error(out, 404, "este servidor no genera imágenes")
+                val body = try { JSONObject(req.body.toString(Charsets.UTF_8)) } catch (e: Exception) {
+                    return error(out, 400, "petición no válida: ${e.message}")
+                }
+                val prompt = body.optString("prompt").ifBlank { return error(out, 400, "falta prompt") }
+                var image: ByteArray? = null
+                var mime: String? = null
+                val img = body.optString("image")
+                if (img.startsWith("data:")) {
+                    mime = img.substringAfter("data:").substringBefore(";")
+                    image = try { java.util.Base64.getDecoder().decode(img.substringAfter(",")) } catch (_: Exception) {
+                        return error(out, 400, "imagen base64 no válida")
+                    }
+                } else if (img.isNotEmpty()) {
+                    return error(out, 400, "image debe ir en base64 (data:image/png;base64,…)")
+                }
+                active.incrementAndGet()
+                try {
+                    val r = gen.generate(prompt, image, mime)
+                    log("imagen generada con ${r.provider} (${r.bytes.size / 1024} KB)")
+                    val b64 = java.util.Base64.getEncoder().encodeToString(r.bytes)
+                    send(out, 200, JSONObject().put("created", System.currentTimeMillis() / 1000)
+                        .put("data", JSONArray().put(JSONObject().put("b64_json", b64))).toString())
+                } catch (e: Exception) {
+                    error(out, 502, e.message ?: "no se pudo generar la imagen", "api_error")
                 } finally {
                     active.decrementAndGet()
                 }

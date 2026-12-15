@@ -708,3 +708,51 @@ Muse (Meta) convierte cualquier imagen en un personaje que habla con la voz de l
 - **Compatibilidad**: `tests/fixtures/avatar/ejemplo.wbavatar` lo importan las pruebas de los dos
   lados (`tests/test_avatar.py` y `AvatarStoreTest`).
 
+
+### 7.10 Infinito Avatares integrado y IA de imágenes (1.10.0)
+
+Infinito Avatares (Go, MIT, `github.com/JosebaMuro/9000-tokens`, ref fijada en
+`tools/build_infinito.sh`) va dentro en su versión ligera, sin FreeLLMAPI: un binario de unos 17 MB.
+
+- **Binarios**: `tools/build_infinito.sh linux|windows|android` deja
+  `packaging/infinito/infinito-avatares[.exe]` o `android/build/jniLibs/arm64-v8a/libinfinitoavatares.so`
+  (`GOOS=android`, `CGO_ENABLED=0`). `tools/build_sdcpp.sh linux|windows|android` compila
+  `sd-server` de stable-diffusion.cpp (MIT, commit fijado), solo CPU, estático, sin OpenMP. En el PC
+  usa AVX2. En Android es `libsdserver.so` con API 28, por `posix_spawn`. PyInstaller los mete en
+  `infinito/` y `sdcpp/`. `WBA_REQUIRE_AVATARES=1` hace que la compilación falle si faltan, y el CI lo activa.
+  Android los ejecuta desde `nativeLibraryDir` (`extractNativeLibs`).
+- **Formato muse-avatar**: carpeta o ZIP con `avatar.json` (`format`, `id`, `name`, `still`,
+  `states{estado: ruta}`, `custom_states[]`), `avatar.png|webp` y `animations/<estado>.(mp4|gif|webm|webp)`.
+  Estados: `waking`, `idle`, `connecting`, `working`, `waiting_for_subagents`, `making_something`,
+  `milestone_level_up`, más los propios, como `x-<id>`. Con reservas (`connecting→idle`,
+  `waiting_for_subagents→working`…). `waking` y `milestone` se reproducen una vez. Python: `src/muse.py`.
+  Kotlin: `core/avatar/Muse.kt`. Los dos importan con rutas saneadas y límites (200 MB por archivo, 1 GB en total).
+- **Dónde viven**: `infinito/avatares/<id>/`, hermana de `avatares/`. Es el `INFINITO_HOME` del editor
+  integrado, así que lo que crea el editor aparece en WBA sin copiar nada. `AvatarStore` lista
+  los dos con el prefijo `infinito:`. La voz de WBA de un avatar animado va en `wba-voz.json`, dentro de su carpeta.
+- **Editor integrado**: `muse.Editor` (escritorio) y `InfinitoEditorActivity` (Android, WebView)
+  arrancan `infinito avatares --no-open` con `INFINITO_HOME`, `INFINITO_GUI_PORT` libre y
+  `INFINITO_GUI_TOKEN` aleatorio. La URL es `http://127.0.0.1:PUERTO/app/#t=TOKEN&editor=1`. En Android,
+  «Exportar» llama a `window.Android.saveFile` y copia el archivo a Descargas.
+- **Reproducción**: `avatar_render.MuseRenderer` (Pillow para GIF/WebP; ffmpeg a 15 fps para
+  MP4/WebM, con caché de 4 clips) y `MusePlayer.kt` (`AnimatedImageDrawable` desde API 28, `Movie`
+  para GIF por debajo y `TextureView`+`MediaPlayer` para MP4). La sesión del avatar marca `working` al
+  hablar, `waiting_for_subagents` mientras piensa y `milestone_level_up` al terminar.
+- **IA de imágenes (poses)**: el editor llama a `POST {freellmapi.url}/v1/images/generations`
+  (`prompt`, `image` en data URL, `b64_json`). WBA escribe en `INFINITO_HOME/config.json` un
+  `freellmapi` que apunta a su **puente** local (`images.ImageBridge` en el escritorio y
+  `ApiServer(images=…)` en Android), con una clave de sesión. El puente usa `ImageRouter`:
+  primero lo local, si «probar primero lo local» está activo; luego FreeLLMAPI
+  (`/v1/images/generations`) y luego Google (`gemini-2.5-flash-image`, `generateContent` con
+  `responseModalities` IMAGE). Si una fuente falla, prueba la siguiente.
+- **Motor local**: `src/sdlocal.py` / `SdLocalEngine.kt` arrancan `sd-server -m sd_turbo-f16-q8_0.gguf
+  --steps 4 --cfg-scale 1.0 --strength 0.6 -W 512 -H 512` bajo demanda en un puerto libre y esperan a
+  que `/v1/models` liste el modelo. Las poses van a `/v1/images/edits` (multipart `image[]`, imagen
+  recortada a 512×512) y sin imagen, a `/v1/images/generations`. El modelo (Green-Sky/SD-Turbo-GGUF,
+  2.023.745.376 bytes, SHA-256 `d50be765…1580`) se descarga, se puede reanudar y se comprueba.
+  Se guarda en `modelos-imagen/`. Licencia de SD-Turbo: Stability AI Community License (uso no
+  comercial o con ingresos < 1 M$ al año). «Tu servidor local» (`LocalServer` / `LocalSdServer`)
+  sustituye al motor integrado.
+- **Pruebas**: `tests/test_muse.py` (paquetes, editor real creando un avatar, poses con IA a través
+  del puente, `LocalSD` con un sd-server falso `tests/fixtures/sdcpp/fake_sd_server.py`) y
+  `MuseTest`, `ImagesTest` y `SdServerTest` en Kotlin.

@@ -103,6 +103,22 @@ class AvatarSession(private val activity: Activity, private val container: Linea
         fullView?.expression = e
     }
 
+    private fun speaking(text: String) {
+        view.speaking(text)
+        fullView?.speaking(text)
+        pendingMilestone = true
+    }
+
+    /** Al terminar de hablar una respuesta: «¡hecho!» (solo en los avatares animados). */
+    private fun milestone() {
+        if (!pendingMilestone) return
+        pendingMilestone = false
+        view.milestone()
+        fullView?.milestone()
+    }
+
+    private var pendingMilestone = false
+
     private fun setCaption(text: String) {
         caption.text = text
         fullCaption?.text = text
@@ -137,7 +153,7 @@ class AvatarSession(private val activity: Activity, private val container: Linea
             }
             for (s in chunker.flush()) say(s)
             answering = false
-            if (!speaker.speaking) setExpression(Expression.NEUTRAL)
+            if (!speaker.speaking) { setExpression(Expression.NEUTRAL); milestone() }
         }
     }
 
@@ -151,16 +167,18 @@ class AvatarSession(private val activity: Activity, private val container: Linea
         else {
             setCaption(sentence)
             setExpression(com.webbookarchiver.core.avatar.Expressions.of(sentence))
+            speaking(sentence)
         }
     }
 
     override fun onSentence(text: String, expression: Expression) {
         setCaption(text)
         setExpression(expression)
+        speaking(text)
     }
 
     override fun onIdle() {
-        if (!answering) setExpression(Expression.NEUTRAL)
+        if (!answering) { setExpression(Expression.NEUTRAL); milestone() }
     }
 
     fun stop() {

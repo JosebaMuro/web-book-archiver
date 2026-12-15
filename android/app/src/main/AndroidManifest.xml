@@ -50,6 +50,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Infinito Avatares (editor de avatares animados), dentro de la app. -->
+        <activity
+            android:name=".InfinitoEditorActivity"
+            android:exported="false"
+            android:label="Infinito Avatares"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|smallestScreenSize"
+            android:windowSoftInputMode="adjustResize" />
+
         <activity
             android:name=".BrowserActivity"
             android:exported="false"

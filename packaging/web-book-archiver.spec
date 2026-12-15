@@ -2,6 +2,7 @@
 # Especificación de PyInstaller para Web Book Archiver (Linux y Windows).
 #   pyinstaller packaging/web-book-archiver.spec --noconfirm
 # Variable de entorno WBA_ONEFILE=1 -> un único ejecutable (por defecto, carpeta).
+import glob
 import os
 import sys
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
@@ -25,6 +26,16 @@ if os.path.isfile(_gd):
     sel_binaries.append((_gd, "geckodriver"))
 elif os.environ.get("WBA_REQUIRE_GECKODRIVER") == "1":
     raise SystemExit(f"falta {_gd}: ejecuta tools/fetch_geckodriver.sh")
+# Infinito Avatares (editor de avatares animados, tools/build_infinito.sh) y el motor local de
+# imágenes para sus poses (stable-diffusion.cpp, tools/build_sdcpp.sh). WBA_REQUIRE_AVATARES=1 los exige.
+_exe = ".exe" if sys.platform.startswith("win") else ""
+for _dir, _name in (("infinito", "infinito-avatares"), ("sdcpp", "sd-server")):
+    _p = os.path.join(SPECPATH, _dir, _name + _exe)
+    if os.path.isfile(_p):
+        sel_binaries.append((_p, _dir))
+        datas += [(f, _dir) for f in glob.glob(os.path.join(SPECPATH, _dir, "LICENSE-*.txt"))]
+    elif os.environ.get("WBA_REQUIRE_AVATARES") == "1":
+        raise SystemExit(f"falta {_p}: ejecuta tools/build_{'infinito' if _dir == 'infinito' else 'sdcpp'}.sh")
 datas += [(os.path.join(SPECPATH, "icon.png"), ".")]  # icono de la ventana (--gui)
 datas += [(os.path.join(ROOT, "docs"), "docs"), (os.path.join(ROOT, "README.md"), ".")]
 datas += [(os.path.join(SPECPATH, "fonts"), "fonts")]

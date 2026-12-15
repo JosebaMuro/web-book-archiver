@@ -230,6 +230,36 @@ pero todo se hace en el equipo, sin conexión.
 - Los avatares se guardan en `%APPDATA%\web-book-archiver\avatares` (Windows) o
   `~/.local/share/web-book-archiver/avatares` (Linux).
 
+### 3.4 Infinito Avatares: avatares animados (1.10.0)
+
+WBA lleva dentro **Infinito Avatares** (versión ligera), el editor de avatares animados de
+Infinito. Ábrelo desde **Avatar lector › Crear y editar avatares animados (Infinito Avatares)…**,
+desde **Herramientas › Infinito Avatares** o con `web-book-archiver --avatares`. Se abre en tu
+navegador, solo para tu equipo (127.0.0.1, con una clave de sesión).
+
+- En el editor subes una imagen y eliges el estilo. Crea un clip para cada estado: despertando,
+  en reposo, conectando, pensando, trabajando, creando y celebrando (y los estados propios que añadas).
+- El avatar aparece solo en la lista del Avatar lector. Al leer, cambia de clip según lo que
+  hace: trabajando mientras habla, en reposo en las pausas y celebrando al terminar.
+- **Importar…** acepta también paquetes de Infinito/Muse (`.zip` con `avatar.json` y
+  `animations/`); **Exportar…** guarda los avatares animados en ese formato, que sirve en
+  Infinito y en la app Android.
+- Los clips MP4 necesitan **ffmpeg** (`sudo apt install ffmpeg`, o ffmpeg.exe en el PATH de
+  Windows). Los GIF y WebP funcionan sin él.
+- Los avatares animados se guardan junto a los demás, en la carpeta `infinito/avatares`.
+
+**IA para las poses.** El botón de IA del editor redibuja el avatar en poses distintas. Se
+configura en **Avatar lector › IA para las poses…**:
+
+- **Motor integrado** (stable-diffusion.cpp con SD-Turbo): pulsa «Descargar SD-Turbo (2 GB)» una
+  vez y funcionará sin internet. Cada pose tarda unos segundos con un buen procesador (la
+  primera, más, mientras carga el modelo).
+- **Tu servidor local** (opcional): la dirección de un sd-server, LocalAI u otro servidor con la
+  API de imágenes de OpenAI. Si la pones, se usa en vez del motor integrado.
+- **En internet**: la URL y la clave de tu **FreeLLMAPI**, o una clave de **Google AI Studio**.
+- «Probar primero lo local» decide el orden. Si una fuente falla, se prueba la siguiente. Las
+  claves se guardan en `ia-imagenes.json`, que solo puede leer tu usuario.
+
 ## 4. Uso básico (línea de comandos)
 
 ```bash
@@ -672,3 +702,23 @@ Probar**; se configura en **Inteligencia artificial › Avatar › Mi avatar…*
 - **Varios avatares, importar y exportar**: puedes tener varios y cambiar de uno a otro. «Exportar…»
   guarda un archivo `.wbavatar` (imagen, cara, voz y vista) que se importa en otro móvil o en la
   versión de escritorio.
+
+
+### 8.9 Infinito Avatares en el móvil (1.10.0)
+
+**Inteligencia artificial › Avatar › Mi avatar… › Crear y editar avatares animados (Infinito
+Avatares)…** abre el editor dentro de la app (solo en móviles ARM de 64 bits, que son casi
+todos). Los avatares que crees aparecen en la lista y se mueven mientras el avatar habla:
+pensando mientras llega la respuesta, trabajando mientras la lee y celebrando al terminar.
+«Exportar» del editor deja el `.zip` en **Descargas/WebBookArchiver**. «Importar…» de Mi avatar
+acepta esos `.zip` y los de Infinito/Muse.
+
+**IA para las poses** (botón del mismo nombre en Mi avatar):
+
+- **Motor integrado** (stable-diffusion.cpp con SD-Turbo, Android 9 o superior): «Descargar
+  SD-Turbo (2 GB)» una vez, mejor con wifi. Funciona sin internet, pero en el móvil cada pose
+  tarda bastante (de medio minuto a varios minutos, según el móvil) y necesita unos 3 GB de RAM libres.
+- **Tu servidor local**: la dirección de un sd-server o LocalAI de tu red (por ejemplo, el PC:
+  `http://192.168.1.10:1234`). Es mucho más rápido si el PC tiene tarjeta gráfica.
+- **FreeLLMAPI y Google AI Studio**: se usan los que tengas en **Inteligencia artificial ›
+  Proveedores** (el proveedor «FreeLLMAPI (tu servidor)» y la clave de Google).

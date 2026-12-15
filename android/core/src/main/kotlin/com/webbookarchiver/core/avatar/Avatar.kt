@@ -76,8 +76,19 @@ data class AvatarSpec(
     val view: ViewMode = ViewMode.SIDE,
     /** Hablar las respuestas. Si es false el avatar solo gesticula mientras se escribe. */
     val speak: Boolean = true,
+    /** Avatar animado de Infinito Avatares (un clip por estado); null = avatar de WBA. */
+    val muse: MusePack? = null,
 ) {
-    val isBuiltIn: Boolean get() = image == null
+    val isBuiltIn: Boolean get() = image == null && muse == null
+
+    /** Lo que WBA guarda aparte para un avatar de Infinito (voz y vista). */
+    fun voiceJson(): JSONObject = JSONObject().apply {
+        voice?.let { put("voz", it) }
+        put("velocidad", rate.toDouble())
+        put("tono", pitch.toDouble())
+        put("vista", view.name)
+        put("hablar", speak)
+    }
 
     fun toJson(): JSONObject = JSONObject().apply {
         put("version", 1)
@@ -118,7 +129,11 @@ data class AvatarSpec(
         /** Lee el avatar guardado en [dir]; si no hay, el personaje integrado. */
         fun load(dir: File): AvatarSpec = try {
             val f = File(dir, FILE)
-            if (!f.isFile) AvatarSpec()
+            val pack = Muse.load(dir)
+            if (pack != null) {
+                val v = runCatching { fromJson(JSONObject(File(dir, Muse.VOICE_FILE).readText())) }.getOrDefault(AvatarSpec())
+                v.copy(name = pack.name, image = pack.still, kind = AvatarKind.OBJECT, muse = pack)
+            } else if (!f.isFile) AvatarSpec()
             else fromJson(JSONObject(f.readText())).let { if (it.image != null && !File(dir, it.image).isFile) it.copy(image = null) else it }
         } catch (_: Exception) {
             AvatarSpec()

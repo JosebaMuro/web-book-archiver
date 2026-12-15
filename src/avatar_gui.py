@@ -17,12 +17,17 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from PIL import Image, ImageTk
 
 from . import __app_name__
-from .avatar import EXTENSION, AvatarSpec, AvatarStore, epub_chapters, expression_of, manual, object_avatar, sentences, slug
-from .avatar_render import AvatarRenderer
+from .avatar import EXTENSION, INFINITO, AvatarSpec, AvatarStore, epub_chapters, expression_of, manual, object_avatar, sentences, slug
+from . import muse
+from .avatar_render import AvatarRenderer, MuseRenderer
 from .tts import Speaker, create_speaker, now_ms
 
 PAD = 6
 VIEW = (360, 480)
+
+
+def editor(store: AvatarStore) -> muse.Editor:
+    return muse.shared_editor(store.root)
 
 
 class AvatarWindow:
@@ -37,7 +42,9 @@ class AvatarWindow:
         self.entries = []
         self.spec = AvatarSpec()
         self.folder = self.store.root
-        self.renderer: AvatarRenderer | None = None
+        self.renderer: AvatarRenderer | MuseRenderer | None = None
+        self._sig = self.store.signature()
+        self._sig_at = 0.0
         self.placing: list[tuple[float, float]] | None = None
         self.chapters: list[tuple[str, str]] = []
         self.queue_sentences: list[str] = []
@@ -93,6 +100,10 @@ class AvatarWindow:
         ttk.Button(av, text="Colocar ojos y boca", command=self._start_placing).grid(row=2, column=0, sticky="ew", pady=(PAD, 0))
         ttk.Button(av, text="Es un objeto", command=self._as_object).grid(row=2, column=1, sticky="ew", padx=PAD, pady=(PAD, 0))
         ttk.Button(av, text="Borrar", command=self._delete).grid(row=2, column=2, sticky="ew", pady=(PAD, 0))
+        ttk.Button(av, text="Crear y editar avatares animados (Infinito Avatares)…",
+                   command=self._open_editor).grid(row=5, column=0, columnspan=3, sticky="ew", pady=(PAD, 0))
+        ttk.Button(av, text="IA para las poses (local, FreeLLMAPI, Google)…",
+                   command=self._image_ai).grid(row=6, column=0, columnspan=3, sticky="ew", pady=(PAD, 0))
         ttk.Label(av, text="Nombre:").grid(row=3, column=0, sticky="w", pady=(PAD, 0))
         e = ttk.Entry(av, textvariable=self.v_name)
         e.grid(row=3, column=1, columnspan=2, sticky="ew", pady=(PAD, 0))
@@ -149,13 +160,23 @@ class AvatarWindow:
     def _use(self, spec: AvatarSpec, folder: Path) -> None:
         self.spec, self.folder = spec, folder
         self.placing = None
-        self.renderer = AvatarRenderer(spec, folder, self.view)
+        self.renderer = (MuseRenderer if spec.muse else AvatarRenderer)(spec, folder, self.view)
         self.v_name.set(spec.name)
         self.v_rate.set(spec.rate)
         self.v_pitch.set(spec.pitch)
         self._show_voice()
         self.speaker.configure(spec.voice, spec.rate, spec.pitch)
-        if spec.builtin:
+        if spec.muse is not None:
+            n = len({s for s in muse.STATES if spec.muse.clip(s)} | {c.id for c in spec.muse.custom if c.clip})
+            info = (f"Avatar animado de Infinito Avatares ({n} estados animados). Se cambia y rehace en "
+                    "«Crear y editar avatares animados».")
+            r = self.renderer
+            if isinstance(r, MuseRenderer) and any(Path(f).suffix.lower() in (".mp4", ".webm", ".mov", ".m4v")
+                                                   for f in spec.muse.states.values()):
+                from .avatar_render import ffmpeg_path
+                if ffmpeg_path() is None:
+                    info += " Sus clips son MP4 y este equipo no tiene ffmpeg: rehazlos en formato GIF para verlos animados."
+        elif spec.builtin:
             info = "Personaje integrado. Crea el tuyo con «Nuevo desde imagen…» o importa un .wbavatar."
         elif spec.kind == "FACE":
             info = "Cara" + (f": {spec.description}." if spec.description else ".") + \
@@ -182,6 +203,9 @@ class AvatarWindow:
 
     def _save_name(self) -> None:
         name = self.v_name.get().strip()
+        if self.spec.muse is not None:
+            self.v_name.set(self.spec.name)  # el nombre se cambia en Infinito Avatares
+            return
         if name and name != self.spec.name and not (self.spec.builtin and self.folder == self.store.root):
             self._save(replace(self.spec, name=name))
             cur = self.w_avatar.current()
@@ -229,8 +253,26 @@ class AvatarWindow:
                                "No: se le pondrán ojos y boca de dibujo animado.", parent=self.top):
             self._start_placing()
 
+    def _open_editor(self) -> None:
+        ed = editor(self.store)
+        if ed.exe is None:
+            messagebox.showerror(__app_name__, "Este paquete no lleva Infinito Avatares.", parent=self.top)
+            return
+        try:
+            url = muse.open_editor(ed)
+        except (OSError, RuntimeError, TimeoutError) as e:
+            messagebox.showerror(__app_name__, f"No se pudo abrir Infinito Avatares: {e}", parent=self.top)
+            return
+        self.v_caption.set("Infinito Avatares está abierto en el navegador. Los avatares que crees "
+                           "aparecerán aquí solos.\n" + url.split("#")[0])
+
+    def _image_ai(self) -> None:
+        from .images_gui import ImageSettingsWindow
+
+        ImageSettingsWindow(self.top, self.store.root)
+
     def _start_placing(self) -> None:
-        if self.spec.builtin:
+        if self.spec.builtin or self.spec.muse is not None:
             return
         self.placing = []
         self.renderer = AvatarRenderer(replace(self.spec, kind="OBJECT"), self.folder, self.view)
@@ -250,7 +292,7 @@ class AvatarWindow:
             self.v_caption.set("Listo. ¡Hola!")
 
     def _as_object(self) -> None:
-        if self.spec.builtin:
+        if self.spec.builtin or self.spec.muse is not None:
             return
         spec = object_avatar(self.spec, None, self.spec.description)
         self._save(spec)
@@ -260,18 +302,19 @@ class AvatarWindow:
         if self.spec.builtin or self.folder == self.store.root:
             return
         if messagebox.askyesno(__app_name__, f"¿Borrar «{self.spec.name}»?", parent=self.top):
-            self.store.delete(self.folder.name)
+            ident = (INFINITO if self.folder.parent == self.store.infinito_root else "") + self.folder.name
+            self.store.delete(ident)
             self.store.set_active(None)
             self._refresh_list()
 
     def _import(self) -> None:
         path = filedialog.askopenfilename(parent=self.top, title="Importar avatar",
-                                          filetypes=[("Avatar", f"*.{EXTENSION}"), ("Todos", "*.*")])
+                                          filetypes=[("Avatar", f"*.{EXTENSION} *.zip"), ("Todos", "*.*")])
         if not path:
             return
         try:
             entry = self.store.import_(Path(path))
-        except (ValueError, OSError) as e:
+        except (ValueError, OSError, KeyError) as e:
             messagebox.showerror(__app_name__, f"No se pudo importar: {e}", parent=self.top)
             return
         self.store.set_active(entry.id)
@@ -282,9 +325,10 @@ class AvatarWindow:
             messagebox.showinfo(__app_name__, "El personaje integrado no se exporta: crea o elige un avatar.", parent=self.top)
             return
         self._save_name()
-        path = filedialog.asksaveasfilename(parent=self.top, title="Exportar avatar", defaultextension=f".{EXTENSION}",
-                                            initialfile=f"{slug(self.spec.name)}.{EXTENSION}",
-                                            filetypes=[("Avatar", f"*.{EXTENSION}")])
+        ext = "zip" if self.spec.muse is not None else EXTENSION
+        path = filedialog.asksaveasfilename(parent=self.top, title="Exportar avatar", defaultextension=f".{ext}",
+                                            initialfile=f"{slug(self.spec.name)}.{ext}",
+                                            filetypes=[("Avatar", f"*.{ext}")])
         if path:
             self.store.export(self.folder, path)
 
@@ -359,7 +403,9 @@ class AvatarWindow:
         for kind, data in self.speaker.poll():
             if kind == "start" and isinstance(data, str):
                 self.v_caption.set(data)
-                if self.renderer:
+                if isinstance(self.renderer, MuseRenderer):
+                    self.renderer.speaking(data, t)
+                elif self.renderer:
                     self.renderer.set_expression(expression_of(data), t)
             elif kind == "idle" and not self.queue_sentences:
                 if self.reading and getattr(self, "current_chapter", None) is not None \
@@ -368,11 +414,21 @@ class AvatarWindow:
                     self.w_chapter.current(self.current_chapter + 1)
                     self._read()
                 else:
+                    finished = self.reading
                     self.reading = False
                     if self.renderer:
                         self.renderer.set_expression("NEUTRAL", t)
+                    if finished and isinstance(self.renderer, MuseRenderer):
+                        self.renderer.set_state("milestone_level_up", t)
         if self.reading:
             self._feed()
+        if t - self._sig_at > 2000 and not self.reading:
+            # Avatares nuevos o editados en Infinito Avatares: recargar la lista.
+            self._sig_at = t
+            sig = self.store.signature()
+            if sig != self._sig:
+                self._sig = sig
+                self._refresh_list()
         if self.renderer is not None:
             if self.placing is not None:
                 frame = self.renderer.base or Image.new("RGB", self.view, (24, 26, 32))
